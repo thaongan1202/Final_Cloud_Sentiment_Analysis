@@ -1,0 +1,28 @@
+# Python & virtual environments
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+
+# AWS SAM & local secrets
+.aws-sam/
+samconfig.toml.bak
+.env
+.env.*
+!.env.example
+*credentials*.csv
+*accessKeys*.csv
+*.pem
+*.key
+
+# Node / Frontend
+node_modules/
+frontend/dist/
+frontend/.env
+
+# OS & Editor
+.DS_Store
+.vscode/
+.idea/

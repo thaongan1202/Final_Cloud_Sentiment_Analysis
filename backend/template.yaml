@@ -1,0 +1,535 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: >
+  Customer Feedback Sentiment Analysis System (Free Plan / ap-southeast-2 / Local NLP Option 1)
+
+Parameters:
+  EnvironmentName:
+    Type: String
+    Default: dev
+    AllowedValues: [dev, demo]
+  AllowedOrigin:
+    Type: String
+    Default: http://localhost:5173
+    Description: Amplify Hosting URL (use http://localhost:5173 on initial deploy, update after Amplify setup)
+  MaxRows:
+    Type: Number
+    Default: 10000
+  MaxChars:
+    Type: Number
+    Default: 1000
+  MaxFileBytes:
+    Type: Number
+    Default: 10485760
+  ConfidenceThreshold:
+    Type: String
+    Default: "0.55"
+  KpMinScore:
+    Type: String
+    Default: "0.20"
+  LeaseSeconds:
+    Type: Number
+    Default: 120
+  AlarmEmail:
+    Type: String
+    Default: ""
+    Description: Optional email for CloudWatch Alarm SNS notifications
+
+Conditions:
+  HasAlarmEmail: !Not [!Equals [!Ref AlarmEmail, ""]]
+
+Globals:
+  Function:
+    Runtime: python3.12
+    Architectures:
+      - x86_64
+    MemorySize: 256
+    Timeout: 15
+    Layers:
+      - !Ref CommonLayer
+    Environment:
+      Variables:
+        TABLE_NAME: !Ref FeedbackTable
+        BUCKET_NAME: !Ref UploadBucket
+        QUEUE_URL: !Ref ReviewQueue
+        ALLOWED_ORIGIN: !Ref AllowedOrigin
+        DEFAULT_LANGUAGE: en
+        MAX_ROWS: !Ref MaxRows
+        MAX_CHARS: !Ref MaxChars
+        MAX_FILE_BYTES: !Ref MaxFileBytes
+        CONFIDENCE_THRESHOLD: !Ref ConfidenceThreshold
+        KP_MIN_SCORE: !Ref KpMinScore
+        LEASE_SECONDS: !Ref LeaseSeconds
+        SHARD_COUNT: "10"
+        LOG_LEVEL: INFO
+    Tags:
+      Project: feedback-sentiment
+      Env: !Ref EnvironmentName
+
+Resources:
+  FeedbackTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub feedback-sentiment-${EnvironmentName}
+      BillingMode: PAY_PER_REQUEST
+      SSESpecification:
+        SSEEnabled: true
+      AttributeDefinitions:
+        - AttributeName: PK
+          AttributeType: S
+        - AttributeName: SK
+          AttributeType: S
+        - AttributeName: GSI1PK
+          AttributeType: S
+        - AttributeName: GSI1SK
+          AttributeType: S
+        - AttributeName: GSI2PK
+          AttributeType: S
+        - AttributeName: GSI2SK
+          AttributeType: S
+        - AttributeName: GSI3PK
+          AttributeType: S
+        - AttributeName: GSI3SK
+          AttributeType: S
+      KeySchema:
+        - AttributeName: PK
+          KeyType: HASH
+        - AttributeName: SK
+          KeyType: RANGE
+      GlobalSecondaryIndexes:
+        - IndexName: GSI1
+          KeySchema:
+            - AttributeName: GSI1PK
+              KeyType: HASH
+            - AttributeName: GSI1SK
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+        - IndexName: GSI2
+          KeySchema:
+            - AttributeName: GSI2PK
+              KeyType: HASH
+            - AttributeName: GSI2SK
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+        - IndexName: GSI3
+          KeySchema:
+            - AttributeName: GSI3PK
+              KeyType: HASH
+            - AttributeName: GSI3SK
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+      Tags:
+        - Key: Project
+          Value: feedback-sentiment
+        - Key: Env
+          Value: !Ref EnvironmentName
+
+  UploadBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Sub feedback-sentiment-uploads-${EnvironmentName}-${AWS::AccountId}
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      CorsConfiguration:
+        CorsRules:
+          - AllowedHeaders:
+              - "*"
+            AllowedMethods:
+              - POST
+            AllowedOrigins:
+              - !Ref AllowedOrigin
+              - http://localhost:5173
+            MaxAge: 3000
+      Tags:
+        - Key: Project
+          Value: feedback-sentiment
+        - Key: Env
+          Value: !Ref EnvironmentName
+
+  UploadBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref UploadBucket
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: DenyInsecureTransport
+            Effect: Deny
+            Principal: "*"
+            Action: s3:*
+            Resource:
+              - !GetAtt UploadBucket.Arn
+              - !Sub "${UploadBucket.Arn}/*"
+            Condition:
+              Bool:
+                aws:SecureTransport: false
+
+  ReviewDLQ:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: !Sub feedback-sentiment-dlq-${EnvironmentName}
+      MessageRetentionPeriod: 1209600
+      Tags:
+        - Key: Project
+          Value: feedback-sentiment
+        - Key: Env
+          Value: !Ref EnvironmentName
+
+  ReviewQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: !Sub feedback-sentiment-queue-${EnvironmentName}
+      VisibilityTimeout: 180
+      MessageRetentionPeriod: 345600
+      RedrivePolicy:
+        deadLetterTargetArn: !GetAtt ReviewDLQ.Arn
+        maxReceiveCount: 3
+      Tags:
+        - Key: Project
+          Value: feedback-sentiment
+        - Key: Env
+          Value: !Ref EnvironmentName
+
+  UserPool:
+    Type: AWS::Cognito::UserPool
+    Properties:
+      UserPoolName: !Sub feedback-sentiment-users-${EnvironmentName}
+      UsernameAttributes:
+        - email
+      AutoVerifiedAttributes:
+        - email
+      Policies:
+        PasswordPolicy:
+          MinimumLength: 8
+          RequireLowercase: true
+          RequireUppercase: true
+          RequireNumbers: true
+          RequireSymbols: false
+      UserPoolTags:
+        Project: feedback-sentiment
+        Env: !Ref EnvironmentName
+
+  AdminGroup:
+    Type: AWS::Cognito::UserPoolGroup
+    Properties:
+      GroupName: admin
+      UserPoolId: !Ref UserPool
+
+  UserPoolClient:
+    Type: AWS::Cognito::UserPoolClient
+    Properties:
+      ClientName: !Sub feedback-sentiment-web-${EnvironmentName}
+      UserPoolId: !Ref UserPool
+      GenerateSecret: false
+      ExplicitAuthFlows:
+        - ALLOW_USER_SRP_AUTH
+        - ALLOW_USER_PASSWORD_AUTH
+        - ALLOW_REFRESH_TOKEN_AUTH
+
+  HttpApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      StageName: !Ref EnvironmentName
+      DefaultRouteSettings:
+        ThrottlingBurstLimit: 50
+        ThrottlingRateLimit: 25
+      CorsConfiguration:
+        AllowOrigins:
+          - !Ref AllowedOrigin
+          - http://localhost:5173
+        AllowMethods:
+          - GET
+          - POST
+          - PATCH
+          - OPTIONS
+        AllowHeaders:
+          - authorization
+          - content-type
+      Auth:
+        DefaultAuthorizer: CognitoJwt
+        Authorizers:
+          CognitoJwt:
+            IdentitySource: "$request.header.Authorization"
+            JwtConfiguration:
+              issuer: !Sub "https://cognito-idp.${AWS::Region}.amazonaws.com/${UserPool}"
+              audience:
+                - !Ref UserPoolClient
+      Tags:
+        Project: feedback-sentiment
+        Env: !Ref EnvironmentName
+
+  CommonLayer:
+    Type: AWS::Serverless::LayerVersion
+    Properties:
+      LayerName: !Sub feedback-sentiment-common-${EnvironmentName}
+      ContentUri: layers/common/
+      CompatibleRuntimes:
+        - python3.12
+    Metadata:
+      BuildMethod: python3.12
+
+  ApiReviewsFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub feedback-api-reviews-${EnvironmentName}
+      CodeUri: functions/api_reviews/
+      Handler: app.lambda_handler
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref FeedbackTable
+        - SQSSendMessagePolicy:
+            QueueName: !GetAtt ReviewQueue.QueueName
+      Events:
+        CreateReview:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /reviews
+            Method: POST
+        ListReviews:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /reviews
+            Method: GET
+        GetReview:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /reviews/{id}
+            Method: GET
+        RetryReview:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /reviews/{id}/retry
+            Method: POST
+        PatchReview:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /reviews/{id}
+            Method: PATCH
+
+  ApiImportsFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub feedback-api-imports-${EnvironmentName}
+      CodeUri: functions/api_imports/
+      Handler: app.lambda_handler
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref FeedbackTable
+        - Statement:
+            - Effect: Allow
+              Action:
+                - s3:PutObject
+              Resource: !Sub "${UploadBucket.Arn}/uploads/*"
+        - SQSSendMessagePolicy:
+            QueueName: !GetAtt ReviewQueue.QueueName
+      Events:
+        CreateImport:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /imports
+            Method: POST
+        ListImports:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /imports
+            Method: GET
+        GetImport:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /imports/{id}
+            Method: GET
+        RetryFailedImport:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /imports/{id}/retry-failed
+            Method: POST
+
+  ApiDashboardFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub feedback-api-dashboard-${EnvironmentName}
+      CodeUri: functions/api_dashboard/
+      Handler: app.lambda_handler
+      Policies:
+        - DynamoDBReadPolicy:
+            TableName: !Ref FeedbackTable
+      Events:
+        DashboardSummary:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /dashboard/summary
+            Method: GET
+        DashboardTimeseries:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /dashboard/timeseries
+            Method: GET
+        DashboardKeyphrases:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /dashboard/keyphrases
+            Method: GET
+
+  CsvParserFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub feedback-csv-parser-${EnvironmentName}
+      CodeUri: functions/csv_parser/
+      Handler: app.lambda_handler
+      Timeout: 120
+      MemorySize: 512
+      Policies:
+        - S3ReadPolicy:
+            BucketName: !Ref UploadBucket
+        - DynamoDBCrudPolicy:
+            TableName: !Ref FeedbackTable
+        - SQSSendMessagePolicy:
+            QueueName: !GetAtt ReviewQueue.QueueName
+      Events:
+        S3CsvUploaded:
+          Type: S3
+          Properties:
+            Bucket: !Ref UploadBucket
+            Events: s3:ObjectCreated:*
+            Filter:
+              S3Key:
+                Rules:
+                  - Name: prefix
+                    Value: uploads/
+
+  SentimentWorkerFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub feedback-sentiment-worker-${EnvironmentName}
+      CodeUri: functions/sentiment_worker/
+      Handler: app.lambda_handler
+      Timeout: 30
+      MemorySize: 512
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref FeedbackTable
+      Events:
+        SqsReviewEvents:
+          Type: SQS
+          Properties:
+            Queue: !GetAtt ReviewQueue.Arn
+            BatchSize: 10
+            FunctionResponseTypes:
+              - ReportBatchItemFailures
+            ScalingConfig:
+              MaximumConcurrency: 5
+
+  ApiReviewsLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${ApiReviewsFunction}"
+      RetentionInDays: 14
+
+  ApiImportsLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${ApiImportsFunction}"
+      RetentionInDays: 14
+
+  ApiDashboardLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${ApiDashboardFunction}"
+      RetentionInDays: 14
+
+  CsvParserLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${CsvParserFunction}"
+      RetentionInDays: 14
+
+  SentimentWorkerLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${SentimentWorkerFunction}"
+      RetentionInDays: 14
+
+  AlarmTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: !Sub feedback-sentiment-alarms-${EnvironmentName}
+
+  AlarmEmailSubscription:
+    Type: AWS::SNS::Subscription
+    Condition: HasAlarmEmail
+    Properties:
+      TopicArn: !Ref AlarmTopic
+      Protocol: email
+      Endpoint: !Ref AlarmEmail
+
+  DlqNotEmptyAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub feedback-dlq-not-empty-${EnvironmentName}
+      Namespace: AWS/SQS
+      MetricName: ApproximateNumberOfMessagesVisible
+      Dimensions:
+        - Name: QueueName
+          Value: !GetAtt ReviewDLQ.QueueName
+      Statistic: Maximum
+      Period: 60
+      EvaluationPeriods: 1
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      AlarmActions:
+        - !Ref AlarmTopic
+
+  WorkerErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub feedback-worker-errors-${EnvironmentName}
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref SentimentWorkerFunction
+      Statistic: Sum
+      Period: 60
+      EvaluationPeriods: 1
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      AlarmActions:
+        - !Ref AlarmTopic
+
+Outputs:
+  ApiUrl:
+    Value: !Sub "https://${HttpApi}.execute-api.${AWS::Region}.amazonaws.com/${EnvironmentName}"
+  UserPoolId:
+    Value: !Ref UserPool
+  UserPoolClientId:
+    Value: !Ref UserPoolClient
+  BucketName:
+    Value: !Ref UploadBucket
+  TableName:
+    Value: !Ref FeedbackTable
+  QueueUrl:
+    Value: !Ref ReviewQueue
+  DlqUrl:
+    Value: !Ref ReviewDLQ

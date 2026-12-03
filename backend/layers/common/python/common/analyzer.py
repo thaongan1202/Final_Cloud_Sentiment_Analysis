@@ -1,0 +1,105 @@
+"""Local zero-cost NLP analyzer (VADER sentiment + YAKE key phrases)."""
+
+from __future__ import annotations
+
+from functools import lru_cache
+from typing import Any
+
+from vaderSentiment.vaderSentiment import SentimentIntensityAnalyzer
+import yake
+
+from common.text_utils import normalize_keyphrase, normalize_text
+
+
+@lru_cache(maxsize=1)
+def _vader() -> SentimentIntensityAnalyzer:
+    return SentimentIntensityAnalyzer()
+
+
+@lru_cache(maxsize=1)
+def _yake_extractor() -> yake.KeywordExtractor:
+    return yake.KeywordExtractor(
+        lan="en",
+        n=3,
+        dedupLim=0.8,
+        dedupFunc="seqm",
+        windowsSize=1,
+        top=20,
+    )
+
+
+def classify_vader_scores(vader_scores: dict[str, float]) -> tuple[str, dict[str, float]]:
+    """Map VADER pos/neu/neg/compound to 4 labels (POSITIVE, NEGATIVE, NEUTRAL, MIXED)."""
+    pos = max(0.0, float(vader_scores.get("pos", 0.0)))
+    neg = max(0.0, float(vader_scores.get("neg", 0.0)))
+    neu = max(0.0, float(vader_scores.get("neu", 0.0)))
+    compound = float(vader_scores.get("compound", 0.0))
+
+    # Detect mixed sentiment when both positive and negative signals are substantial
+    is_mixed = (
+        pos >= 0.14
+        and neg >= 0.14
+        and (min(pos, neg) / max(pos, neg)) >= 0.45
+    )
+
+    if is_mixed:
+        sentiment = "MIXED"
+        mixed_score = min(1.0, round(2.0 * min(pos, neg) + 0.25, 4))
+    elif compound >= 0.05:
+        sentiment = "POSITIVE"
+        mixed_score = round(min(pos, neg) * 0.5, 4)
+    elif compound <= -0.05:
+        sentiment = "NEGATIVE"
+        mixed_score = round(min(pos, neg) * 0.5, 4)
+    else:
+        sentiment = "NEUTRAL"
+        mixed_score = round(min(pos, neg) * 0.5, 4)
+
+    # Boost dominant class confidence from compound strength while keeping 4-way distribution
+    raw_scores = {
+        "positive": pos + (max(0.0, compound) * 0.5 if sentiment == "POSITIVE" else 0.0),
+        "negative": neg + (max(0.0, -compound) * 0.5 if sentiment == "NEGATIVE" else 0.0),
+        "neutral": neu * (0.6 if sentiment != "NEUTRAL" else 1.0),
+        "mixed": mixed_score,
+    }
+    total = sum(raw_scores.values()) or 1.0
+    normalized = {k: round(v / total, 4) for k, v in raw_scores.items()}
+    return sentiment, normalized
+
+
+def extract_keyphrases(
+    text: str, *, min_score: float = 0.20, max_items: int = 10
+) -> list[dict[str, Any]]:
+    """Extract normalized English key phrases with confidence scores in (0, 1]."""
+    if not text:
+        return []
+
+    raw_phrases = _yake_extractor().extract_keywords(text)
+    seen: dict[str, float] = {}
+    for phrase, yake_score in raw_phrases:
+        # YAKE assigns smaller scores to better phrases; convert to confidence in (0, 1]
+        conf = round(1.0 / (1.0 + max(0.0, float(yake_score)) * 10.0), 4)
+        if conf < min_score:
+            continue
+        norm = normalize_keyphrase(phrase)
+        if not norm:
+            continue
+        if norm not in seen or conf > seen[norm]:
+            seen[norm] = conf
+
+    sorted_items = sorted(seen.items(), key=lambda kv: (-kv[1], kv[0]))[:max_items]
+    return [{"text": k, "score": v} for k, v in sorted_items]
+
+
+def analyze_text(text: str, *, kp_min_score: float = 0.20) -> dict[str, Any]:
+    """Run local sentiment analysis and key phrase extraction on normalized text."""
+    clean = normalize_text(text)
+    vader_raw = _vader().polarity_scores(clean)
+    sentiment, scores = classify_vader_scores(vader_raw)
+    key_phrases = extract_keyphrases(clean, min_score=kp_min_score, max_items=10)
+    return {
+        "textNormalized": clean,
+        "sentiment": sentiment,
+        "scores": scores,
+        "keyPhrases": key_phrases,
+    }
