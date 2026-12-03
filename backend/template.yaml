@@ -40,7 +40,7 @@ Conditions:
 
 Globals:
   Function:
-    Runtime: python3.12
+    Runtime: python3.13
     Architectures:
       - x86_64
     MemorySize: 256
@@ -50,7 +50,7 @@ Globals:
     Environment:
       Variables:
         TABLE_NAME: !Ref FeedbackTable
-        BUCKET_NAME: !Ref UploadBucket
+        BUCKET_NAME: !Sub "feedback-sentiment-uploads-${EnvironmentName}-${AWS::AccountId}"
         QUEUE_URL: !Ref ReviewQueue
         ALLOWED_ORIGIN: !Ref AllowedOrigin
         DEFAULT_LANGUAGE: en
@@ -274,9 +274,9 @@ Resources:
       LayerName: !Sub feedback-sentiment-common-${EnvironmentName}
       ContentUri: layers/common/
       CompatibleRuntimes:
-        - python3.12
+        - python3.13
     Metadata:
-      BuildMethod: python3.12
+      BuildMethod: python3.13
 
   ApiReviewsFunction:
     Type: AWS::Serverless::Function
@@ -334,7 +334,7 @@ Resources:
             - Effect: Allow
               Action:
                 - s3:PutObject
-              Resource: !Sub "${UploadBucket.Arn}/uploads/*"
+              Resource: !Sub "arn:${AWS::Partition}:s3:::feedback-sentiment-uploads-${EnvironmentName}-${AWS::AccountId}/uploads/*"
         - SQSSendMessagePolicy:
             QueueName: !GetAtt ReviewQueue.QueueName
       Events:
@@ -402,7 +402,7 @@ Resources:
       MemorySize: 512
       Policies:
         - S3ReadPolicy:
-            BucketName: !Ref UploadBucket
+            BucketName: !Sub "feedback-sentiment-uploads-${EnvironmentName}-${AWS::AccountId}"
         - DynamoDBCrudPolicy:
             TableName: !Ref FeedbackTable
         - SQSSendMessagePolicy:
