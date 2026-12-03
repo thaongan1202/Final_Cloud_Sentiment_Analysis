@@ -37,6 +37,7 @@ Parameters:
 
 Conditions:
   HasAlarmEmail: !Not [!Equals [!Ref AlarmEmail, ""]]
+  HasCustomOrigin: !Not [!Equals [!Ref AllowedOrigin, "http://localhost:5173"]]
 
 Globals:
   Function:
@@ -146,9 +147,11 @@ Resources:
               - "*"
             AllowedMethods:
               - POST
-            AllowedOrigins:
-              - !Ref AllowedOrigin
-              - http://localhost:5173
+            AllowedOrigins: !If
+              - HasCustomOrigin
+              - - !Ref AllowedOrigin
+                - http://localhost:5173
+              - - http://localhost:5173
             MaxAge: 3000
       Tags:
         - Key: Project
@@ -244,9 +247,11 @@ Resources:
         ThrottlingBurstLimit: 50
         ThrottlingRateLimit: 25
       CorsConfiguration:
-        AllowOrigins:
-          - !Ref AllowedOrigin
-          - http://localhost:5173
+        AllowOrigins: !If
+          - HasCustomOrigin
+          - - !Ref AllowedOrigin
+            - http://localhost:5173
+          - - http://localhost:5173
         AllowMethods:
           - GET
           - POST
