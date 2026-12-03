@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
-LAYER_PYTHON = BACKEND_DIR / "layers" / "common" / "python"
+LAYER_PYTHON = BACKEND_DIR / "layers" / "common"
 if str(LAYER_PYTHON) not in sys.path:
     sys.path.insert(0, str(LAYER_PYTHON))
 
