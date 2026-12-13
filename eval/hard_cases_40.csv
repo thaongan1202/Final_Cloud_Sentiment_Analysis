@@ -1,0 +1,41 @@
+sample_id,text,category,rating,gold_label
+H001,"Oh great, another blender that died after two days. Just what I needed.",sarcasm,,NEGATIVE
+H002,"Wow, fantastic design. The lid falls off every single time I use it.",sarcasm,,NEGATIVE
+H003,Love how the filter leaks all over my floor. Really top quality stuff.,sarcasm,,NEGATIVE
+H004,"Thanks for the amazing customer service, I only waited three weeks for a reply.",sarcasm,,NEGATIVE
+H005,Perfect if you enjoy replacing it every month.,sarcasm,,NEGATIVE
+H006,"Best fridge part ever, if you like water on the kitchen floor.",sarcasm,,NEGATIVE
+H007,"Sure, it works great, as a paperweight.",sarcasm,,NEGATIVE
+H008,Brilliant idea to make the knob out of paper-thin plastic. It snapped immediately.,sarcasm,,NEGATIVE
+H009,Not good at all. Stopped working right away.,negation,,NEGATIVE
+H010,"This is not bad, it fits perfectly and works well.",negation,,POSITIVE
+H011,I would not recommend this to anyone.,negation,,NEGATIVE
+H012,"Doesn't work, doesn't fit, doesn't match the picture.",negation,,NEGATIVE
+H013,"Can't complain, it does exactly what it should.",negation,,POSITIVE
+H014,Never had a single problem with it in two years.,negation,,POSITIVE
+H015,Not happy with the noise but not unhappy with the price either.,negation,,NEUTRAL
+H016,"No leaks, no noise, no issues. Very satisfied.",negation,,POSITIVE
+H017,"Works well and looks sturdy, but the installation instructions are terrible.",mixed,,MIXED
+H018,"Great price and fast shipping, however the part broke after a week.",mixed,,MIXED
+H019,Love the quiet motor but hate how hard it is to clean.,mixed,,MIXED
+H020,"The filter fits perfectly, although the water tastes a bit plastic at first.",mixed,,MIXED
+H021,"Beautiful finish and solid build, but way too expensive and the manual is useless.",mixed,,MIXED
+H022,Easy to install and cools well. Unfortunately the door rattles and the light is dim.,mixed,,MIXED
+H023,"Good product overall, though the packaging was damaged and delivery very late.",mixed,,MIXED
+H024,Fast and powerful but so loud I cannot use it in the morning.,mixed,,MIXED
+H025,Great,very_short,,POSITIVE
+H026,Terrible,very_short,,NEGATIVE
+H027,Ok,very_short,,NEUTRAL
+H028,Works,very_short,,POSITIVE
+H029,Broke,very_short,,NEGATIVE
+H030,Fine I guess,very_short,,NEUTRAL
+H031,"gr8 product, works lyk a charm, will buy again lol",slang_typo,,POSITIVE
+H032,"total garbage, brokee in 2 days. waste of $$",slang_typo,,NEGATIVE
+H033,"meh. does the job i guess, nothing special",slang_typo,,NEUTRAL
+H034,"10/10 would recommend, fits my frigde perfectly",slang_typo,,POSITIVE
+H035,"this thing is fire, super fast and quiet af",slang_typo,,POSITIVE
+H036,dont buy!!! it leaked rite out of the box,slang_typo,,NEGATIVE
+H037,Arrived on Tuesday in a brown cardboard box. Installed on model X200.,neutral_factual,,NEUTRAL
+H038,The part is 4 inches long and made of white plastic.,neutral_factual,,NEUTRAL
+H039,Does this fit the Whirlpool WRF535? Looking for the exact model number.,neutral_factual,,NEUTRAL
+H040,Bought this as a replacement for the old one that came with the dryer.,neutral_factual,,NEUTRAL
