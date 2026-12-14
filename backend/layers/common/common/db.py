@@ -299,14 +299,21 @@ def commit_done_review_transaction(
             }
         )
 
-    # 5. Top keyphrases (up to 10 unique phrases)
-    for kp in key_phrases[:10]:
+    # 5. Top keyphrases (up to 10 unique phrases, deduplicated for DynamoDB transaction safety)
+    seen_kps: set[str] = set()
+    for kp in key_phrases:
+        kp_text = str(kp.get("text") or "").strip()
+        if not kp_text or kp_text in seen_kps:
+            continue
+        seen_kps.add(kp_text)
+        if len(seen_kps) > 10:
+            break
         transact_items.append(
             {
                 "Update": {
                     "TableName": table_name,
                     "Key": serialize_item(
-                        {"PK": f"KP#{sentiment}", "SK": kp["text"]}
+                        {"PK": f"KP#{sentiment}", "SK": kp_text}
                     ),
                     "UpdateExpression": "SET lastSeen = :now ADD #cnt :one",
                     "ExpressionAttributeNames": {"#cnt": "count"},

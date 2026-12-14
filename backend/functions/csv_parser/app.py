@@ -7,6 +7,7 @@ import io
 import json
 import time
 import urllib.parse
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 import boto3
@@ -31,7 +32,21 @@ def _fail_import(table_name: str, import_id: str, reason: str) -> None:
     )
 
 
-def _send_batch_with_retry(sqs_client: Any, queue_url: str, messages: list[dict[str, str]]) -> list[dict[str, Any]]:
+def _put_pending_idempotent(table: Any, item: dict[str, Any]) -> None:
+    """Insert PENDING review only if it does not already exist (idempotent for duplicate S3 events)."""
+    try:
+        table.put_item(
+            Item=item,
+            ConditionExpression="attribute_not_exists(PK)",
+        )
+    except ClientError as exc:
+        if exc.response["Error"]["Code"] != "ConditionalCheckFailedException":
+            raise
+
+
+def _send_batch_with_retry(
+    sqs_client: Any, queue_url: str, messages: list[dict[str, str]]
+) -> list[dict[str, Any]]:
     """Send up to 10 messages via SendMessageBatch and retry Failed entries."""
     pending = [
         {"Id": str(idx), "MessageBody": json.dumps(msg)}
@@ -78,7 +93,6 @@ def parse_csv_bytes(
     total_rows = 0
 
     for row_idx, raw_row in enumerate(reader, start=1):
-        # Skip completely blank lines
         if not any((v or "").strip() for v in raw_row.values()):
             continue
 
@@ -171,32 +185,38 @@ def lambda_handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
             )
             continue
 
-        # Write PENDING reviews idempotently: batch write for speed, skipping duplicates
-        # Since reviewId is deterministic (importId_rowIdx), re-runs safely overwrite identical PENDING
-        # unless already processed; check existing status only when needed or use conditional Put on small batches.
-        with table.batch_writer() as batch:
-            for item in valid_items:
-                try:
-                    batch.put_item(Item=item)
-                except ClientError:
-                    raise
+        with ThreadPoolExecutor(max_workers=10) as pool:
+            list(pool.map(lambda it: _put_pending_idempotent(table, it), valid_items))
 
         imp_status = "PROCESSING" if valid_items else "COMPLETED_WITH_ERRORS"
-        table.update_item(
-            Key={"PK": f"IMP#{import_id}", "SK": "META"},
-            UpdateExpression=(
-                "SET #st = :st, totalRows = :tot, validRows = :val, "
-                "invalidRows = :inv, errorSamples = :errs"
-            ),
-            ExpressionAttributeNames={"#st": "status"},
-            ExpressionAttributeValues={
-                ":st": imp_status,
-                ":tot": total_rows,
-                ":val": len(valid_items),
-                ":inv": invalid_rows,
-                ":errs": error_samples,
-            },
-        )
+        try:
+            table.update_item(
+                Key={"PK": f"IMP#{import_id}", "SK": "META"},
+                UpdateExpression=(
+                    "SET #st = :st, totalRows = :tot, validRows = :val, "
+                    "invalidRows = :inv, errorSamples = :errs"
+                ),
+                ConditionExpression="attribute_not_exists(#st) OR #st IN (:created, :proc)",
+                ExpressionAttributeNames={"#st": "status"},
+                ExpressionAttributeValues={
+                    ":st": imp_status,
+                    ":created": "CREATED",
+                    ":proc": "PROCESSING",
+                    ":tot": total_rows,
+                    ":val": len(valid_items),
+                    ":inv": invalid_rows,
+                    ":errs": error_samples,
+                },
+            )
+        except ClientError as exc:
+            if exc.response["Error"]["Code"] == "ConditionalCheckFailedException":
+                log_event(
+                    stage="csv_parser_duplicate_ignored",
+                    request_id=request_id,
+                    import_id=import_id,
+                )
+                continue
+            raise
 
         failed_sqs_entries: list[dict[str, Any]] = []
         messages = [
