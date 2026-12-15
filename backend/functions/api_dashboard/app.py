@@ -14,7 +14,6 @@ from common.http_utils import json_response
 def _handle_summary() -> dict[str, Any]:
     settings = get_settings()
     table = get_table(settings.table_name)
-    # Sum across sharded STATS#GLOBAL items (TOTALS#0..TOTALS#N) in O(shards)
     resp = table.query(KeyConditionExpression=Key("PK").eq("STATS#GLOBAL"))
     totals = {
         "total": 0,
@@ -76,11 +75,21 @@ def _handle_keyphrases(event: dict[str, Any]) -> dict[str, Any]:
     if sentiment not in {"POSITIVE", "NEGATIVE", "NEUTRAL", "MIXED"}:
         return json_response(400, {"error": "INVALID_SENTIMENT"})
 
-    resp = get_table(settings.table_name).query(
-        KeyConditionExpression=Key("PK").eq(f"KP#{sentiment}")
-    )
+    table = get_table(settings.table_name)
+    all_items: list[dict[str, Any]] = []
+    query_kwargs: dict[str, Any] = {
+        "KeyConditionExpression": Key("PK").eq(f"KP#{sentiment}")
+    }
+    while True:
+        resp = table.query(**query_kwargs)
+        all_items.extend(resp.get("Items", []))
+        last_key = resp.get("LastEvaluatedKey")
+        if not last_key:
+            break
+        query_kwargs["ExclusiveStartKey"] = last_key
+
     sorted_items = sorted(
-        resp.get("Items", []),
+        all_items,
         key=lambda x: (-int(x.get("count", 0)), x["SK"]),
     )[:20]
 

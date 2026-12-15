@@ -10,7 +10,7 @@ import boto3
 from boto3.dynamodb.conditions import Key
 
 from common.config import get_settings
-from common.db import get_table, utc_now_epoch, utc_now_iso
+from common.db import get_table, stats_shard_sk, utc_now_epoch, utc_now_iso
 from common.http_utils import json_response, log_event, parse_json_body
 
 
@@ -161,23 +161,33 @@ def _handle_retry_failed(import_id: str, request_id: str) -> dict[str, Any]:
     candidates: list[dict[str, Any]] = []
 
     for prefix in ("FAILED#", "PROCESSING#", "PENDING#"):
-        resp = table.query(
-            IndexName="GSI3",
-            KeyConditionExpression=(
+        query_kwargs: dict[str, Any] = {
+            "IndexName": "GSI3",
+            "KeyConditionExpression": (
                 Key("GSI3PK").eq(f"IMP#{import_id}") & Key("GSI3SK").begins_with(prefix)
             ),
-        )
-        for item in resp.get("Items", []):
-            if prefix == "PROCESSING#":
-                lease_exp = int(item.get("leaseExpiresAt") or 0)
-                if lease_exp >= now_epoch:
-                    continue
-            candidates.append(item)
+        }
+        while True:
+            resp = table.query(**query_kwargs)
+            for item in resp.get("Items", []):
+                if prefix == "PROCESSING#":
+                    lease_exp = int(item.get("leaseExpiresAt") or 0)
+                    if lease_exp >= now_epoch:
+                        continue
+                candidates.append(item)
+            last_key = resp.get("LastEvaluatedKey")
+            if not last_key:
+                break
+            query_kwargs["ExclusiveStartKey"] = last_key
 
     messages: list[dict[str, str]] = []
+    retried_from_failed = 0
+
     for item in candidates:
         review_id = item["PK"].removeprefix("REV#")
         row_num = int(item.get("rowNumber") or 0)
+        was_failed = item.get("status") == "FAILED"
+
         table.update_item(
             Key={"PK": item["PK"], "SK": "META"},
             UpdateExpression="SET #st = :pend, GSI3SK = :g3sk REMOVE claimId, leaseExpiresAt, errorCode",
@@ -187,22 +197,35 @@ def _handle_retry_failed(import_id: str, request_id: str) -> dict[str, Any]:
                 ":g3sk": f"PENDING#{row_num:06d}",
             },
         )
+        if was_failed:
+            retried_from_failed += 1
+            shard_sk = stats_shard_sk(review_id)
+            table.update_item(
+                Key={"PK": "STATS#GLOBAL", "SK": shard_sk},
+                UpdateExpression="ADD failed :neg",
+                ExpressionAttributeValues={":neg": -1},
+            )
         messages.append({"reviewId": review_id, "importId": import_id})
 
     enqueued = _send_sqs_batches(settings.queue_url, messages) if messages else 0
     if enqueued > 0:
+        update_expr = "SET #st = :proc"
+        expr_vals: dict[str, Any] = {":proc": "PROCESSING"}
+        if retried_from_failed > 0:
+            update_expr += " ADD failed :neg_fail"
+            expr_vals[":neg_fail"] = -retried_from_failed
         table.update_item(
             Key={"PK": f"IMP#{import_id}", "SK": "META"},
-            UpdateExpression="SET #st = :proc",
+            UpdateExpression=update_expr,
             ExpressionAttributeNames={"#st": "status"},
-            ExpressionAttributeValues={":proc": "PROCESSING"},
+            ExpressionAttributeValues=expr_vals,
         )
 
     log_event(
         stage="api_imports_retry_failed",
         request_id=request_id,
         import_id=import_id,
-        extra={"requeued": enqueued},
+        extra={"requeued": enqueued, "retriedFromFailed": retried_from_failed},
     )
     return json_response(200, {"importId": import_id, "requeued": enqueued})
 
