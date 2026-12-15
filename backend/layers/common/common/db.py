@@ -259,14 +259,21 @@ def commit_done_review_transaction(
 
     # 2. Sharded STATS#GLOBAL counter (avoids hot partition / transaction conflicts)
     shard_sk = stats_shard_sk(review_id, shard_count=shard_count)
+    stats_names = {"#tot": "total", "#skey": sentiment_lower}
+    stats_vals: dict[str, Any] = {":one": 1}
+    stats_expr = "ADD #tot :one, #skey :one"
+    if expected_status == "FAILED":
+        stats_names["#fail"] = "failed"
+        stats_vals[":neg_one"] = -1
+        stats_expr += ", #fail :neg_one"
     transact_items.append(
         {
             "Update": {
                 "TableName": table_name,
                 "Key": serialize_item({"PK": "STATS#GLOBAL", "SK": shard_sk}),
-                "UpdateExpression": "ADD #tot :one, #skey :one",
-                "ExpressionAttributeNames": {"#tot": "total", "#skey": sentiment_lower},
-                "ExpressionAttributeValues": serialize_item({":one": 1}),
+                "UpdateExpression": stats_expr,
+                "ExpressionAttributeNames": stats_names,
+                "ExpressionAttributeValues": serialize_item(stats_vals),
             }
         }
     )
@@ -287,14 +294,21 @@ def commit_done_review_transaction(
     # 4. Import counter (if CSV)
     import_id = review_item.get("importId")
     if import_id:
+        imp_names = {"#proc": "processed"}
+        imp_vals: dict[str, Any] = {":one": 1}
+        imp_expr = "ADD #proc :one"
+        if expected_status == "FAILED":
+            imp_names["#fail"] = "failed"
+            imp_vals[":neg_one"] = -1
+            imp_expr += ", #fail :neg_one"
         transact_items.append(
             {
                 "Update": {
                     "TableName": table_name,
                     "Key": serialize_item({"PK": f"IMP#{import_id}", "SK": "META"}),
-                    "UpdateExpression": "ADD #proc :one",
-                    "ExpressionAttributeNames": {"#proc": "processed"},
-                    "ExpressionAttributeValues": serialize_item({":one": 1}),
+                    "UpdateExpression": imp_expr,
+                    "ExpressionAttributeNames": imp_names,
+                    "ExpressionAttributeValues": serialize_item(imp_vals),
                 }
             }
         )
@@ -336,37 +350,56 @@ def mark_review_failed(
     row_number: int | None = None,
     shard_count: int = 10,
     expected_claim_id: str | None = None,
+    new_review_item: dict[str, Any] | None = None,
 ) -> None:
     """Mark review FAILED + increment failed counters without losing data."""
     client = get_ddb_client()
     now_iso = utc_now_iso()
     shard_sk = stats_shard_sk(review_id, shard_count=shard_count)
 
-    expr_vals: dict[str, Any] = {
-        ":fail": "FAILED",
-        ":err": error_code,
-        ":now": now_iso,
-    }
-    update_expr = "SET #st = :fail, errorCode = :err, processedAt = :now"
-    if row_number is not None:
-        update_expr += ", GSI3SK = :g3sk"
-        expr_vals[":g3sk"] = f"FAILED#{int(row_number):06d}"
+    transact_items: list[dict[str, Any]] = []
+    if new_review_item is not None:
+        failed_item = {
+            **new_review_item,
+            "status": "FAILED",
+            "errorCode": error_code,
+            "processedAt": now_iso,
+        }
+        transact_items.append(
+            {
+                "Put": {
+                    "TableName": table_name,
+                    "Item": serialize_item(failed_item),
+                    "ConditionExpression": "attribute_not_exists(PK)",
+                }
+            }
+        )
+    else:
+        expr_vals: dict[str, Any] = {
+            ":fail": "FAILED",
+            ":err": error_code,
+            ":now": now_iso,
+        }
+        update_expr = "SET #st = :fail, errorCode = :err, processedAt = :now"
+        if row_number is not None:
+            update_expr += ", GSI3SK = :g3sk"
+            expr_vals[":g3sk"] = f"FAILED#{int(row_number):06d}"
 
-    update_req: dict[str, Any] = {
-        "TableName": table_name,
-        "Key": serialize_item({"PK": f"REV#{review_id}", "SK": "META"}),
-        "UpdateExpression": update_expr,
-        "ExpressionAttributeNames": {"#st": "status"},
-        "ExpressionAttributeValues": serialize_item(expr_vals),
-    }
-    if expected_claim_id:
-        update_req["ConditionExpression"] = "#st = :proc AND claimId = :cid"
-        expr_vals[":proc"] = "PROCESSING"
-        expr_vals[":cid"] = expected_claim_id
-        update_req["ExpressionAttributeValues"] = serialize_item(expr_vals)
+        update_req: dict[str, Any] = {
+            "TableName": table_name,
+            "Key": serialize_item({"PK": f"REV#{review_id}", "SK": "META"}),
+            "UpdateExpression": update_expr,
+            "ExpressionAttributeNames": {"#st": "status"},
+            "ExpressionAttributeValues": serialize_item(expr_vals),
+        }
+        if expected_claim_id:
+            update_req["ConditionExpression"] = "#st = :proc AND claimId = :cid"
+            expr_vals[":proc"] = "PROCESSING"
+            expr_vals[":cid"] = expected_claim_id
+            update_req["ExpressionAttributeValues"] = serialize_item(expr_vals)
+        transact_items.append({"Update": update_req})
 
-    transact_items: list[dict[str, Any]] = [
-        {"Update": update_req},
+    transact_items.append(
         {
             "Update": {
                 "TableName": table_name,
@@ -374,8 +407,8 @@ def mark_review_failed(
                 "UpdateExpression": "ADD failed :one",
                 "ExpressionAttributeValues": serialize_item({":one": 1}),
             }
-        },
-    ]
+        }
+    )
     if import_id:
         transact_items.append(
             {
@@ -395,7 +428,7 @@ def maybe_finalize_import(*, table_name: str, import_id: str) -> None:
     """Transition import to COMPLETED or COMPLETED_WITH_ERRORS when processed + failed == validRows."""
     table = get_table(table_name)
     imp = table.get_item(Key={"PK": f"IMP#{import_id}", "SK": "META"}).get("Item")
-    if not imp or imp.get("status") != "PROCESSING":
+    if not imp or imp.get("status") not in {"PROCESSING", "COMPLETED_WITH_ERRORS"}:
         return
 
     valid_rows = int(imp.get("validRows", 0))
@@ -405,11 +438,13 @@ def maybe_finalize_import(*, table_name: str, import_id: str) -> None:
         return
 
     final_status = "COMPLETED_WITH_ERRORS" if failed > 0 else "COMPLETED"
+    if imp.get("status") == final_status:
+        return
     try:
         table.update_item(
             Key={"PK": f"IMP#{import_id}", "SK": "META"},
             UpdateExpression="SET #st = :final, completedAt = :now",
-            ConditionExpression="#st = :proc AND #proc = :cur_p AND #fail = :cur_f",
+            ConditionExpression="#st IN (:proc, :cwe) AND #proc = :cur_p AND #fail = :cur_f",
             ExpressionAttributeNames={
                 "#st": "status",
                 "#proc": "processed",
@@ -418,6 +453,7 @@ def maybe_finalize_import(*, table_name: str, import_id: str) -> None:
             ExpressionAttributeValues={
                 ":final": final_status,
                 ":proc": "PROCESSING",
+                ":cwe": "COMPLETED_WITH_ERRORS",
                 ":cur_p": processed,
                 ":cur_f": failed,
                 ":now": utc_now_iso(),

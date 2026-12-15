@@ -40,6 +40,7 @@ export const ERROR_MESSAGE = {
   EMPTY_TEXT: 'Bình luận đang trống.',
   TEXT_TOO_LONG: 'Bình luận vượt quá số ký tự cho phép.',
   UNSUPPORTED_LANGUAGE: 'Chỉ hỗ trợ bình luận tiếng Anh.',
+  INVALID_RATING: 'Số sao không hợp lệ (chỉ nhận từ 1 đến 5).',
   ANALYSIS_FAILED: 'Phân tích thất bại, bình luận đã được lưu ở trạng thái lỗi. Bạn có thể thử lại.',
   RETRY_FAILED: 'Thử lại thất bại.',
   ONLY_FAILED_REVIEW_CAN_RETRY: 'Chỉ bình luận lỗi mới thử lại được.',

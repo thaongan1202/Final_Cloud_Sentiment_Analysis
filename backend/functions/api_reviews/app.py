@@ -16,8 +16,10 @@ from common.config import get_settings
 from common.db import (
     build_review_item,
     commit_done_review_transaction,
+    date_only,
     get_table,
     mark_review_failed,
+    maybe_finalize_import,
     utc_now_iso,
 )
 from common.http_utils import json_response, log_event, parse_json_body
@@ -49,7 +51,14 @@ def _handle_create_review(event: dict[str, Any], request_id: str) -> dict[str, A
     product_id = body.get("productId")
     product_name = body.get("productName")
     rating_raw = body.get("rating")
-    rating = int(rating_raw) if rating_raw is not None and str(rating_raw).strip() != "" else None
+    rating: int | None = None
+    if rating_raw is not None and str(rating_raw).strip() != "":
+        try:
+            rating = int(rating_raw)
+        except (TypeError, ValueError):
+            return json_response(400, {"error": "INVALID_RATING"})
+        if rating < 1 or rating > 5:
+            return json_response(400, {"error": "INVALID_RATING"})
 
     norm_text, err = validate_review_input(
         raw_text, language, settings.max_chars, settings.default_language
@@ -121,8 +130,12 @@ def _handle_create_review(event: dict[str, Any], request_id: str) -> dict[str, A
             duration_ms=(time.perf_counter() - t0) * 1000,
         )
         try:
-            get_table(settings.table_name).put_item(
-                Item={**item, "status": "FAILED", "errorCode": type(exc).__name__}
+            mark_review_failed(
+                table_name=settings.table_name,
+                review_id=review_id,
+                error_code=type(exc).__name__,
+                shard_count=settings.shard_count,
+                new_review_item=item,
             )
         except Exception:
             pass
@@ -250,19 +263,26 @@ def _handle_retry_review(review_id: str, request_id: str) -> dict[str, Any]:
             shard_count=settings.shard_count,
             expected_status="FAILED",
         )
+        if item.get("importId"):
+            maybe_finalize_import(
+                table_name=settings.table_name,
+                import_id=str(item["importId"]),
+            )
         log_event(stage="api_reviews_retry", request_id=request_id, review_id=review_id)
-        return json_response(200, {"reviewId": review_id, "status": "DONE", **analysis})
+        return json_response(
+            200,
+            {
+                "reviewId": review_id,
+                "status": "DONE",
+                "needsReview": needs_review,
+                "reviewReasons": reasons,
+                "reviewDate": date_only(str(item.get("reviewDate") or "")),
+                **analysis,
+            },
+        )
     except ClientError as exc:
         return json_response(409, {"error": exc.response["Error"]["Code"]})
     except Exception as exc:
-        mark_review_failed(
-            table_name=settings.table_name,
-            review_id=review_id,
-            error_code=type(exc).__name__,
-            import_id=item.get("importId"),
-            row_number=int(item["rowNumber"]) if item.get("rowNumber") is not None else None,
-            shard_count=settings.shard_count,
-        )
         return json_response(502, {"error": "RETRY_FAILED", "detail": type(exc).__name__})
 
 
