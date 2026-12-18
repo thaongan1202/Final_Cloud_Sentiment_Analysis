@@ -16,24 +16,35 @@ export default function Dashboard() {
   const [kp, setKp] = useState([]);
   const [error, setError] = useState(null);
   const [range, setRange] = useState(30);
-  const timer = useRef(null);
+  const generation = useRef(0);
 
   const load = useCallback(async () => {
+    const id = ++generation.current;
     try {
-      const to = new Date(); const from = new Date(Date.now() - range * 864e5);
+      const to = new Date(); const from = new Date(Date.now() - (range - 1) * 864e5);
       const [s, t, k] = await Promise.all([
         getSummary(), getTimeseries(isoDay(from), isoDay(to)), getKeyphrases(kpSent),
       ]);
+      if (id !== generation.current) return;
       setSummary(s);
       setSeries((t.items || t).map((d) => ({ ...d, date: d.date || d.day })));
       // Chấp nhận cả {phrase, count} (hợp đồng trong README) lẫn {text, count}
       setKp((k.items || k).slice(0, 20).map((x) => ({ text: x.text ?? x.phrase, count: x.count })));
       setError(null);
-    } catch (ex) { setError(ex); }
+    } catch (ex) { if (id === generation.current) setError(ex); }
   }, [range, kpSent]);
 
   // Tự làm mới 10s để thấy dữ liệu thay đổi khi import đang chạy (C10, C12)
-  useEffect(() => { load(); timer.current = setInterval(load, 10000); return () => clearInterval(timer.current); }, [load]);
+  useEffect(() => {
+    let timer;
+    let active = true;
+    async function tick() {
+      await load();
+      if (active) timer = setTimeout(tick, 10000);
+    }
+    tick();
+    return () => { active = false; ++generation.current; clearTimeout(timer); };
+  }, [load]);
 
   const total = summary?.total || 0; // mẫu số chỉ tính review DONE (mục 7.6)
   const pieData = SENTIMENTS.map((s) => ({ name: SENTIMENT_LABEL[s], key: s, value: summary?.[s.toLowerCase()] || 0 }));
@@ -50,7 +61,7 @@ export default function Dashboard() {
             <div className="kpi"><span>Tỷ lệ hài lòng</span><b style={{ color: SENTIMENT_COLOR.POSITIVE }}>{pct(summary.positive, total)}</b></div>
             <div className="kpi"><span>Tỷ lệ tiêu cực</span><b style={{ color: SENTIMENT_COLOR.NEGATIVE }}>{pct(summary.negative, total)}</b></div>
             <div className="kpi"><span>Cần chú ý (tiêu cực + hỗn hợp)</span><b style={{ color: SENTIMENT_COLOR.MIXED }}>{pct(attention, total)}</b></div>
-            <div className="kpi"><span>Lỗi / chưa xử lý</span><b>{summary.failed || 0}</b></div>
+            <div className="kpi"><span>Phân tích lỗi</span><b>{summary.failed || 0}</b></div>
           </div>
           <p className="muted small">
             Công thức: hài lòng = Tích cực / Tổng; tiêu cực = Tiêu cực / Tổng; cần chú ý = (Tiêu cực + Hỗn hợp) / Tổng.
@@ -64,7 +75,7 @@ export default function Dashboard() {
           <h3>Tỷ lệ 4 nhãn</h3>
           <ResponsiveContainer width="100%" height={280}>
             <PieChart>
-              <Pie data={pieData} dataKey="value" nameKey="name" outerRadius={100} label>
+              <Pie isAnimationActive={false} data={pieData} dataKey="value" nameKey="name" outerRadius={100} label>
                 {pieData.map((d) => <Cell key={d.key} fill={SENTIMENT_COLOR[d.key]} />)}
               </Pie>
               <Tooltip /><Legend />
@@ -84,7 +95,7 @@ export default function Dashboard() {
               <XAxis dataKey="date" /><YAxis allowDecimals={false} />
               <Tooltip /><Legend />
               {SENTIMENTS.map((s) => (
-                <Bar key={s} dataKey={s.toLowerCase()} name={SENTIMENT_LABEL[s]} stackId="a" fill={SENTIMENT_COLOR[s]} />
+                <Bar isAnimationActive={false} key={s} dataKey={s.toLowerCase()} name={SENTIMENT_LABEL[s]} stackId="a" fill={SENTIMENT_COLOR[s]} />
               ))}
             </BarChart>
           </ResponsiveContainer>
@@ -104,7 +115,7 @@ export default function Dashboard() {
             <XAxis type="number" allowDecimals={false} />
             <YAxis type="category" dataKey="text" width={160} />
             <Tooltip />
-            <Bar dataKey="count" name="Số lần" fill={SENTIMENT_COLOR[kpSent]} />
+            <Bar isAnimationActive={false} dataKey="count" name="Số lần" fill={SENTIMENT_COLOR[kpSent]} />
           </BarChart>
         </ResponsiveContainer>
         {!kp.length && <p className="muted">Chưa có từ khóa.</p>}

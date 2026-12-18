@@ -17,3 +17,5 @@ os.environ.setdefault("AWS_SECRET_ACCESS_KEY", "testing")
 os.environ.setdefault("TABLE_NAME", "feedback-sentiment-test")
 os.environ.setdefault("BUCKET_NAME", "feedback-sentiment-uploads-test")
 os.environ.setdefault("SHARD_COUNT", "10")
+
+ADMIN_CONTEXT = {"authorizer": {"jwt": {"claims": {"cognito:groups": ["admin"]}}}}

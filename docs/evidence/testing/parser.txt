@@ -1,0 +1,2 @@
+parse_csv_bytes only | Python 3.13.7 | demo_large_5000.csv | 1139647 bytes | total=5000, valid=5000, invalid=0, fatal=None, elapsed=0.0575s
+[]

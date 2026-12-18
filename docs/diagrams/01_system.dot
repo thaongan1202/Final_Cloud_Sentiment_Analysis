@@ -1,0 +1,13 @@
+digraph G {
+ graph [pad=0.15, bgcolor="white", nodesep=0.27,ranksep=0.4]
+ node [shape=box,style="rounded,filled",color="#9bb9d0",fillcolor="#eef5fa",fontname="Arial",fontcolor="#102d45",fontsize=16,margin="0.17,0.12"]
+ edge [arrowsize=0.75,color="#347475",fontname="Arial",fontsize=13,fontcolor="#29576c"]
+
+ ui[label="React • Quản trị viên"]; auth[label="Cognito"]; api[label="HTTP API • JWT"]
+ a[label="api_reviews"];b[label="api_imports"];c[label="api_dashboard"];p[label="csv_parser"];q[label="SQS"];w[label="sentiment_worker"]
+ db[label="DynamoDB • FeedbackTable",shape=cylinder,fillcolor="#dcf1e8"]
+ ui->auth[dir=both,label="phiên"];ui->api[label="Bearer"];api->{a b c}
+ b->ui[constraint=false,label="form ký"];ui->S3[label="CSV"];S3->p->q->w
+ {a b p w}->db; c->db[label="đọc"];{rank=same;ui;auth}
+
+}

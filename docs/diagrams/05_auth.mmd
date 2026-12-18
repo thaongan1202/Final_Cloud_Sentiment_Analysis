@@ -1,0 +1,13 @@
+sequenceDiagram
+    participant A0 as React
+    participant A1 as Cognito
+    participant A2 as HTTP API
+    participant A3 as Lambda
+    A0->>A1: Đăng nhập
+    A1->>A0: Yêu cầu đổi mật khẩu nếu cần
+    A0->>A1: Hoàn tất thử thách
+    A1->>A0: Phiên và ID token
+    A0->>A2: Bearer token
+    A2->>A3: JWT hợp lệ và claims
+    A3->>A2: 403 nếu thiếu admin
+    A2->>A0: Phản hồi HTTP

@@ -8,6 +8,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import boto3
+from conftest import ADMIN_CONTEXT
 from moto import mock_aws
 
 from common.db import build_review_item, commit_done_review_transaction, stats_shard_sk
@@ -218,7 +219,7 @@ def test_f2_f7_retry_failed_decrements_counters_and_reconciles(monkeypatch):
 
     resp = api_imports_app.lambda_handler(
         {
-            "routeKey": "POST /imports/{id}/retry-failed",
+            "requestContext": ADMIN_CONTEXT, "routeKey": "POST /imports/{id}/retry-failed",
             "pathParameters": {"id": "imp-2"},
         },
         None,
@@ -266,7 +267,7 @@ def test_db_transaction_deduplicates_keyphrases_and_dashboard_reads_accurately(m
 
     kp_resp = api_dashboard_app.lambda_handler(
         {
-            "routeKey": "GET /dashboard/keyphrases",
+            "requestContext": ADMIN_CONTEXT, "routeKey": "GET /dashboard/keyphrases",
             "queryStringParameters": {"sentiment": "NEGATIVE"},
         },
         None,

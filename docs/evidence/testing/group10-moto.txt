@@ -1,0 +1,8 @@
+Single MIXED True
+DONE, positive, negative, neutral, mixed, failed 1 0 0 0 1 0
+01_four_labels.csv {'status': 'COMPLETED', 'validRows': 4, 'invalidRows': 0, 'processed': 4, 'failed': 0, 'errorSamples': []}
+DONE, positive, negative, neutral, mixed, failed 5 1 1 1 2 0
+02_mixed_rows.csv {'status': 'COMPLETED_WITH_ERRORS', 'validRows': 1, 'invalidRows': 3, 'processed': 1, 'failed': 0, 'errorSamples': [{'row': 2, 'error': 'EMPTY_TEXT'}, {'row': 3, 'error': 'INVALID_RATING'}, {'row': 4, 'error': 'INVALID_DATE'}]}
+DONE, positive, negative, neutral, mixed, failed 6 2 1 1 2 0
+03_missing_text.csv {'status': 'FAILED', 'validRows': 0, 'invalidRows': 0, 'processed': 0, 'failed': 0, 'errorSamples': [{'row': 0, 'error': 'MISSING_REQUIRED_COLUMN_TEXT'}]}
+DONE, positive, negative, neutral, mixed, failed 6 2 1 1 2 0

@@ -8,7 +8,7 @@ const ACTIVE = ['CREATED', 'PROCESSING'];
 
 function Progress({ imp }) {
   const done = (imp.processed || 0) + (imp.failed || 0);
-  const total = imp.validRows || imp.totalRows || 0;
+  const total = imp.validRows ?? imp.totalRows ?? 0;
   const p = total ? Math.min(100, Math.round((done / total) * 100)) : 0;
   return (
     <div>
@@ -27,31 +27,57 @@ export default function Imports() {
   const [selected, setSelected] = useState(null); // chi tiết import đang theo dõi
   const timer = useRef(null);
 
-  const refreshList = useCallback(() => listImports().then((r) => setList(r.items || r)).catch(setError), []);
+  const watcher = useRef(0);
+  const listing = useRef(0);
+  const [cursor, setCursor] = useState(null);
+  const [retrying, setRetrying] = useState(false);
+  const [notice, setNotice] = useState('');
 
-  // Polling vài giây khi import đang PROCESSING (mục 6.3)
-  const watch = useCallback((id) => {
-    clearInterval(timer.current);
+  const refreshList = useCallback(async (next) => {
+    const version = ++listing.current;
+    try {
+      const result = await listImports(next);
+      if (version !== listing.current) return;
+      const rows = result.items || result;
+      setList((old) => next ? old.concat(rows) : rows);
+      setCursor(result.nextCursor || null);
+    } catch (ex) { if (version === listing.current) setError(ex); }
+  }, []);
+
+  const watch = useCallback((id, message = '') => {
+    const version = ++watcher.current;
+    clearTimeout(timer.current);
+    setError(null);
+    setNotice(message);
+    setSelected(null);
     const started = Date.now();
     const tick = async () => {
-      if (Date.now() - started > config.pollTimeoutMs) { clearInterval(timer.current); return; }
       try {
         const d = await getImport(id);
+        if (version !== watcher.current) return;
         setSelected(d);
-        if (!ACTIVE.includes(d.status)) { clearInterval(timer.current); refreshList(); }
-      } catch (ex) { setError(ex); clearInterval(timer.current); }
+        if (!ACTIVE.includes(d.status)) { refreshList(); return; }
+        if (Date.now() - started > config.pollTimeoutMs) {
+          setNotice('Đã tạm dừng tự cập nhật. Chọn Chi tiết để tiếp tục theo dõi.');
+          return;
+        }
+        timer.current = setTimeout(tick, config.pollMs);
+      } catch (ex) { if (version === watcher.current) setError(ex); }
     };
     tick();
-    timer.current = setInterval(tick, config.pollMs);
   }, [refreshList]);
 
-  useEffect(() => { refreshList(); return () => clearInterval(timer.current); }, [refreshList]);
+  useEffect(() => {
+    refreshList();
+    return () => { ++listing.current; ++watcher.current; clearTimeout(timer.current); };
+  }, [refreshList]);
 
   function pick(e) {
     const f = e.target.files[0];
     setFileErr(''); setFile(null);
     if (!f) return;
     if (!/\.csv$/i.test(f.name)) return setFileErr('Chỉ nhận file .csv');
+    if (!f.size) return setFileErr('File CSV rỗng.');
     if (f.size > config.maxFileBytes) return setFileErr(`File vượt giới hạn ${(config.maxFileBytes / 1048576).toFixed(0)} MB`);
     setFile(f);
   }
@@ -69,7 +95,24 @@ export default function Imports() {
   }
 
   async function retry(id) {
-    try { await retryFailed(id); watch(id); } catch (ex) { setError(ex); }
+    const version = ++watcher.current;
+    clearTimeout(timer.current);
+    setError(null);
+    setRetrying(true);
+    let next;
+    let count = 0;
+    try {
+      do {
+        const result = await retryFailed(id, next);
+        if (version !== watcher.current) return;
+        count += result.requeued || 0;
+        next = result.nextCursor;
+        setNotice(`Đã gửi lại ${count} dòng.`);
+      } while (next);
+      watch(id, `Đã gửi lại ${count} dòng.`);
+    } catch (ex) {
+      if (version === watcher.current) { watch(id); setError(ex); }
+    } finally { setRetrying(false); }
   }
 
   return (
@@ -82,9 +125,10 @@ export default function Imports() {
         </p>
         <input type="file" accept=".csv,text/csv" onChange={pick} />
         {fileErr && <div className="alert error">{fileErr}</div>}
-        <button className="btn primary" disabled={!file || busy} onClick={upload}>{busy ? 'Đang tải lên…' : 'Tải lên & phân tích'}</button>
+        <button className="btn primary" disabled={!file || busy || retrying} onClick={upload}>{busy ? 'Đang tải lên…' : 'Tải lên & phân tích'}</button>
       </div>
       <ErrorBox error={error} />
+      {notice && <p role="status">{notice}</p>}
 
       {selected && (
         <div className="card">
@@ -102,14 +146,14 @@ export default function Imports() {
               <ul>{selected.failedSamples.map((s) => <li key={s.reviewId}>Dòng {s.rowNumber}: {s.errorCode}</li>)}</ul>
             </details>
           )}
-          {(selected.failed > 0 || selected.status === 'COMPLETED_WITH_ERRORS') && (
-            <button className="btn" onClick={() => retry(selected.importId || selected.id)}>Thử lại các dòng lỗi</button>
+          {(selected.failed > 0 || selected.status === 'PROCESSING') && (
+            <button className="btn" disabled={busy || retrying} onClick={() => retry(selected.importId || selected.id)}>Gửi lại dòng lỗi hoặc còn chờ</button>
           )}
         </div>
       )}
 
       <div className="card">
-        <h3>Lịch sử import <button className="btn ghost" onClick={refreshList}>Làm mới</button></h3>
+        <h3>Lịch sử import <button className="btn ghost" onClick={() => refreshList()}>Làm mới</button></h3>
         <table>
           <thead><tr><th>File</th><th>Trạng thái</th><th>Dòng</th><th>OK / Lỗi</th><th>Tạo lúc</th><th /></tr></thead>
           <tbody>
@@ -120,12 +164,13 @@ export default function Imports() {
                 <td>{i.validRows ?? '-'} / {i.totalRows ?? '-'}</td>
                 <td>{i.processed ?? 0} / {i.failed ?? 0}</td>
                 <td>{fmtDate(i.createdAt)}</td>
-                <td><button className="btn ghost" onClick={() => watch(i.importId || i.id)}>Chi tiết</button></td>
+                <td><button className="btn ghost" disabled={busy || retrying} onClick={() => watch(i.importId || i.id)}>Chi tiết</button></td>
               </tr>
             ))}
             {!list.length && <tr><td colSpan={6} className="muted">Chưa có import nào.</td></tr>}
           </tbody>
         </table>
+        {cursor && <button className="btn" onClick={() => refreshList(cursor)}>Tải thêm</button>}
       </div>
     </div>
   );

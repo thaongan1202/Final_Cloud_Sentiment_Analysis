@@ -154,6 +154,7 @@ def claim_review_for_processing(
     except ClientError as exc:
         if exc.response["Error"]["Code"] == "ConditionalCheckFailedException":
             existing = table.get_item(
+                ConsistentRead=True,
                 Key={"PK": f"REV#{review_id}", "SK": "META"}
             ).get("Item")
             return False, existing
@@ -238,6 +239,7 @@ def commit_done_review_transaction(
             update_expr += ", GSI3SK = :g3sk"
             expr_vals[":g3sk"] = f"DONE#{int(review_item['rowNumber']):06d}"
 
+        update_expr += " REMOVE claimId, leaseExpiresAt, errorCode"
         if expected_claim_id:
             expr_vals[":proc"] = "PROCESSING"
             expr_vals[":cid"] = expected_claim_id
@@ -361,6 +363,8 @@ def mark_review_failed(
     if new_review_item is not None:
         failed_item = {
             **new_review_item,
+            "GSI2PK": f"MONTH#{month_only(new_review_item['reviewDate'])}",
+            "GSI2SK": f"{new_review_item['reviewDate']}#{review_id}",
             "status": "FAILED",
             "errorCode": error_code,
             "processedAt": now_iso,
@@ -427,17 +431,17 @@ def mark_review_failed(
 def maybe_finalize_import(*, table_name: str, import_id: str) -> None:
     """Transition import to COMPLETED or COMPLETED_WITH_ERRORS when processed + failed == validRows."""
     table = get_table(table_name)
-    imp = table.get_item(Key={"PK": f"IMP#{import_id}", "SK": "META"}).get("Item")
+    imp = table.get_item(ConsistentRead=True, Key={"PK": f"IMP#{import_id}", "SK": "META"}).get("Item")
     if not imp or imp.get("status") not in {"PROCESSING", "COMPLETED_WITH_ERRORS"}:
         return
 
     valid_rows = int(imp.get("validRows", 0))
     processed = int(imp.get("processed", 0))
     failed = int(imp.get("failed", 0))
-    if processed + failed < valid_rows:
+    if not valid_rows or processed + failed != valid_rows:
         return
 
-    final_status = "COMPLETED_WITH_ERRORS" if failed > 0 else "COMPLETED"
+    final_status = "COMPLETED_WITH_ERRORS" if failed or imp.get("invalidRows") else "COMPLETED"
     if imp.get("status") == final_status:
         return
     try:

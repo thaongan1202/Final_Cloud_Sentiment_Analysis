@@ -8,6 +8,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import boto3
+from conftest import ADMIN_CONTEXT
 from moto import mock_aws
 
 from common.db import stats_shard_sk
@@ -66,14 +67,14 @@ def test_api_reviews_rating_validation_and_retry_reconciles(monkeypatch):
 
     # 1. Invalid rating returns 400 instead of 500
     bad_num = api_reviews_app.lambda_handler(
-        {"routeKey": "POST /reviews", "body": json.dumps({"text": "Good!", "rating": 9})},
+        {"requestContext": ADMIN_CONTEXT, "routeKey": "POST /reviews", "body": json.dumps({"text": "Good!", "rating": 9})},
         None,
     )
     assert bad_num["statusCode"] == 400
     assert json.loads(bad_num["body"])["error"] == "INVALID_RATING"
 
     bad_str = api_reviews_app.lambda_handler(
-        {"routeKey": "POST /reviews", "body": json.dumps({"text": "Good!", "rating": "abc"})},
+        {"requestContext": ADMIN_CONTEXT, "routeKey": "POST /reviews", "body": json.dumps({"text": "Good!", "rating": "abc"})},
         None,
     )
     assert bad_str["statusCode"] == 400
@@ -86,7 +87,7 @@ def test_api_reviews_rating_validation_and_retry_reconciles(monkeypatch):
     monkeypatch.setattr(api_reviews_app, "analyze_text", _boom)
     fail_resp = api_reviews_app.lambda_handler(
         {
-            "routeKey": "POST /reviews",
+            "requestContext": ADMIN_CONTEXT, "routeKey": "POST /reviews",
             "body": json.dumps({"text": "Great sound, but battery is weak.", "rating": 3}),
         },
         None,
@@ -99,7 +100,7 @@ def test_api_reviews_rating_validation_and_retry_reconciles(monkeypatch):
     monkeypatch.undo()
     monkeypatch.setattr(api_reviews_app, "get_settings", _fake_settings)
     retry_resp = api_reviews_app.lambda_handler(
-        {"routeKey": "POST /reviews/{id}/retry", "pathParameters": {"id": failed_id}},
+        {"requestContext": ADMIN_CONTEXT, "routeKey": "POST /reviews/{id}/retry", "pathParameters": {"id": failed_id}},
         None,
     )
     assert retry_resp["statusCode"] == 200
@@ -140,7 +141,7 @@ def test_api_reviews_rating_validation_and_retry_reconciles(monkeypatch):
         ExpressionAttributeValues={":one": 1},
     )
     imp_retry = api_reviews_app.lambda_handler(
-        {"routeKey": "POST /reviews/{id}/retry", "pathParameters": {"id": "imp-single-retry_000001"}},
+        {"requestContext": ADMIN_CONTEXT, "routeKey": "POST /reviews/{id}/retry", "pathParameters": {"id": "imp-single-retry_000001"}},
         None,
     )
     assert imp_retry["statusCode"] == 200

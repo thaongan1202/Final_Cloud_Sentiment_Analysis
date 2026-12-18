@@ -5,6 +5,7 @@ from __future__ import annotations
 import csv
 import io
 import json
+import math
 import time
 import urllib.parse
 from concurrent.futures import ThreadPoolExecutor
@@ -14,29 +15,42 @@ import boto3
 from botocore.exceptions import ClientError
 
 from common.config import get_settings
-from common.db import build_review_item, get_table, utc_now_iso
+from common.db import (
+    build_review_item,
+    get_ddb_client,
+    serialize_item,
+    get_table,
+    utc_now_iso,
+)
 from common.http_utils import log_event
-from common.text_utils import validate_review_input
+from common.text_utils import valid_product, valid_date, validate_review_input
 
 
 def _fail_import(table_name: str, import_id: str, reason: str) -> None:
-    get_table(table_name).update_item(
-        Key={"PK": f"IMP#{import_id}", "SK": "META"},
-        UpdateExpression="SET #st = :fail, completedAt = :now, errorSamples = :errs",
-        ExpressionAttributeNames={"#st": "status"},
-        ExpressionAttributeValues={
-            ":fail": "FAILED",
-            ":now": utc_now_iso(),
-            ":errs": [{"row": 0, "error": reason}],
-        },
-    )
+    try:
+        get_table(table_name).update_item(
+            Key={"PK": f"IMP#{import_id}", "SK": "META"},
+            UpdateExpression="SET #st = :fail, completedAt = :now, errorSamples = :errs",
+            ConditionExpression="#st = :created",
+            ExpressionAttributeNames={"#st": "status"},
+            ExpressionAttributeValues={
+                ":created": "CREATED",
+                ":fail": "FAILED",
+                ":now": utc_now_iso(),
+                ":errs": [{"row": 0, "error": reason}],
+            },
+        )
+    except ClientError as exc:
+        if exc.response["Error"]["Code"] != "ConditionalCheckFailedException":
+            raise
 
 
-def _put_pending_idempotent(table: Any, item: dict[str, Any]) -> None:
+def _put_pending_idempotent(client, table_name, item: dict[str, Any]) -> None:
     """Insert PENDING review only if it does not already exist (idempotent for duplicate S3 events)."""
     try:
-        table.put_item(
-            Item=item,
+        client.put_item(
+            TableName=table_name,
+            Item=serialize_item(item),
             ConditionExpression="attribute_not_exists(PK)",
         )
     except ClientError as exc:
@@ -78,11 +92,20 @@ def parse_csv_bytes(
     except UnicodeDecodeError:
         return [], 0, 0, [], "INVALID_UTF8_ENCODING"
 
-    reader = csv.DictReader(io.StringIO(text))
+    reader = csv.DictReader(io.StringIO(text, newline=""), strict=True)
+    try:
+        return _parse_rows(reader, import_id, max_rows, max_chars, default_language)
+    except csv.Error:
+        return [], 0, 0, [], "INVALID_CSV"
+
+
+def _parse_rows(reader, import_id, max_rows, max_chars, default_language):
     if not reader.fieldnames:
         return [], 0, 0, [], "EMPTY_CSV"
 
     norm_fields = {f.strip(): f for f in reader.fieldnames if f}
+    if len(norm_fields) != len(reader.fieldnames) or "" in norm_fields:
+        return [], 0, 0, [], "INVALID_CSV_HEADERS"
     if "text" not in norm_fields:
         return [], 0, 0, [], "MISSING_REQUIRED_COLUMN_TEXT"
 
@@ -93,7 +116,7 @@ def parse_csv_bytes(
     total_rows = 0
 
     for row_idx, raw_row in enumerate(reader, start=1):
-        if not any((v or "").strip() for v in raw_row.values()):
+        if None not in raw_row and not any((v or "").strip() for v in raw_row.values()):
             continue
 
         total_rows += 1
@@ -106,22 +129,32 @@ def parse_csv_bytes(
         norm_text, err = validate_review_input(
             raw_text, lang, max_chars, default_language
         )
+        if not valid_product(row.get("productId"), row.get("productName")):
+            err = "INVALID_PRODUCT"
+        if None in raw_row:
+            err = "EXTRA_COLUMNS"
+        review_date = row.get("created_at") or now_iso[:10]
+        if not valid_date(review_date):
+            err = "INVALID_DATE"
+        rating = None
+        if row.get("rating"):
+            try:
+                value = float(row["rating"])
+                if (
+                    not math.isfinite(value)
+                    or not value.is_integer()
+                    or not 1 <= value <= 5
+                ):
+                    raise ValueError
+                rating = int(value)
+            except ValueError:
+                err = "INVALID_RATING"
         if err or norm_text is None:
             invalid_rows += 1
             if len(error_samples) < 20:
                 error_samples.append({"row": row_idx, "error": err or "INVALID_ROW"})
             continue
 
-        rating: int | None = None
-        if row.get("rating"):
-            try:
-                parsed_rating = int(round(float(row["rating"])))
-                if 1 <= parsed_rating <= 5:
-                    rating = parsed_rating
-            except ValueError:
-                pass
-
-        review_date = (row.get("created_at") or now_iso)[:10]
         review_id = f"{import_id}_{row_idx:06d}"
         valid_items.append(
             build_review_item(
@@ -140,6 +173,8 @@ def parse_csv_bytes(
             )
         )
 
+    if not total_rows:
+        return [], 0, 0, [], "EMPTY_CSV"
     return valid_items, total_rows, invalid_rows, error_samples, None
 
 
@@ -158,22 +193,58 @@ def lambda_handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
             continue
         import_id = parts[1]
 
+        imp = table.get_item(
+            Key={"PK": f"IMP#{import_id}", "SK": "META"}, ConsistentRead=True
+        ).get("Item")
+        if not imp or imp.get("status") not in {"CREATED", "PROCESSING"}:
+            continue
+        if bucket != settings.bucket_name or imp.get("s3Key", key) != key:
+            continue
         if not key.lower().endswith(".csv"):
             _fail_import(settings.table_name, import_id, "ONLY_CSV_ALLOWED")
             continue
 
         head = s3.head_object(Bucket=bucket, Key=key)
+        etag = head["ETag"].strip('"')
+        event_tag = record["s3"]["object"].get("eTag", etag).strip('"')
+        if event_tag != etag or imp.get("sourceETag", etag) != etag:
+            continue
         if head["ContentLength"] > settings.max_file_bytes:
             _fail_import(settings.table_name, import_id, "FILE_TOO_LARGE")
             continue
 
-        raw_bytes = s3.get_object(Bucket=bucket, Key=key)["Body"].read()
-        valid_items, total_rows, invalid_rows, error_samples, fatal_err = parse_csv_bytes(
-            raw_bytes=raw_bytes,
-            import_id=import_id,
-            max_rows=settings.max_rows,
-            max_chars=settings.max_chars,
-            default_language=settings.default_language,
+        raw_bytes = s3.get_object(Bucket=bucket, Key=key, IfMatch=head["ETag"])[
+            "Body"
+        ].read()
+        # Pin the content before inserting any row. Duplicate notifications may
+        # resume the same bytes after an interrupted write, never another file.
+        try:
+            table.update_item(
+                Key={"PK": f"IMP#{import_id}", "SK": "META"},
+                UpdateExpression="SET sourceETag = :tag",
+                ConditionExpression=(
+                    "#st IN (:created, :proc) AND "
+                    "(attribute_not_exists(sourceETag) OR sourceETag = :tag)"
+                ),
+                ExpressionAttributeNames={"#st": "status"},
+                ExpressionAttributeValues={
+                    ":tag": etag,
+                    ":created": "CREATED",
+                    ":proc": "PROCESSING",
+                },
+            )
+        except ClientError as exc:
+            if exc.response["Error"]["Code"] == "ConditionalCheckFailedException":
+                continue
+            raise
+        valid_items, total_rows, invalid_rows, error_samples, fatal_err = (
+            parse_csv_bytes(
+                raw_bytes=raw_bytes,
+                import_id=import_id,
+                max_rows=settings.max_rows,
+                max_chars=settings.max_chars,
+                default_language=settings.default_language,
+            )
         )
         if fatal_err:
             _fail_import(settings.table_name, import_id, fatal_err)
@@ -185,8 +256,14 @@ def lambda_handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
             )
             continue
 
+        client = get_ddb_client()
         with ThreadPoolExecutor(max_workers=10) as pool:
-            list(pool.map(lambda it: _put_pending_idempotent(table, it), valid_items))
+            list(
+                pool.map(
+                    lambda it: _put_pending_idempotent(client, settings.table_name, it),
+                    valid_items,
+                )
+            )
 
         imp_status = "PROCESSING" if valid_items else "COMPLETED_WITH_ERRORS"
         try:
@@ -195,11 +272,13 @@ def lambda_handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
                 UpdateExpression=(
                     "SET #st = :st, totalRows = :tot, validRows = :val, "
                     "invalidRows = :inv, errorSamples = :errs"
+                    + ("" if valid_items else ", completedAt = :now")
                 ),
-                ConditionExpression="attribute_not_exists(#st) OR #st IN (:created, :proc)",
+                ConditionExpression="#st IN (:created, :proc)",
                 ExpressionAttributeNames={"#st": "status"},
                 ExpressionAttributeValues={
                     ":st": imp_status,
+                    **({} if valid_items else {":now": utc_now_iso()}),
                     ":created": "CREATED",
                     ":proc": "PROCESSING",
                     ":tot": total_rows,
@@ -224,7 +303,9 @@ def lambda_handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
             for it in valid_items
         ]
         for i in range(0, len(messages), 10):
-            failed = _send_batch_with_retry(sqs, settings.queue_url, messages[i : i + 10])
+            failed = _send_batch_with_retry(
+                sqs, settings.queue_url, messages[i : i + 10]
+            )
             failed_sqs_entries.extend(failed)
 
         if failed_sqs_entries:
