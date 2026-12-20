@@ -31,10 +31,15 @@ def _fail_import(table_name: str, import_id: str, reason: str) -> None:
         get_table(table_name).update_item(
             Key={"PK": f"IMP#{import_id}", "SK": "META"},
             UpdateExpression="SET #st = :fail, completedAt = :now, errorSamples = :errs",
-            ConditionExpression="#st = :created",
+            ConditionExpression=(
+                "#st IN (:created, :parsing) OR "
+                "(#st = :processing AND attribute_not_exists(queuedAt))"
+            ),
             ExpressionAttributeNames={"#st": "status"},
             ExpressionAttributeValues={
                 ":created": "CREATED",
+                ":parsing": "PARSING",
+                ":processing": "PROCESSING",
                 ":fail": "FAILED",
                 ":now": utc_now_iso(),
                 ":errs": [{"row": 0, "error": reason}],
@@ -43,6 +48,41 @@ def _fail_import(table_name: str, import_id: str, reason: str) -> None:
     except ClientError as exc:
         if exc.response["Error"]["Code"] != "ConditionalCheckFailedException":
             raise
+
+
+def _claim_import(table: Any, import_id: str) -> str:
+    """Decide how to handle an S3 event for this import (S3 delivers events at-least-once).
+
+    Returns:
+      "FIRST"  - first delivery: import moved CREATED -> PARSING, nothing written yet.
+      "RESUME" - an earlier attempt stopped before every row was queued; redo it safely.
+      "SKIP"   - rows were already parsed and queued: this is a replayed event, ignore it.
+    """
+    key = {"PK": f"IMP#{import_id}", "SK": "META"}
+    try:
+        table.update_item(
+            Key=key,
+            UpdateExpression="SET #st = :parsing, parseStartedAt = :now",
+            ConditionExpression="attribute_not_exists(PK) OR #st = :created",
+            ExpressionAttributeNames={"#st": "status"},
+            ExpressionAttributeValues={
+                ":parsing": "PARSING",
+                ":created": "CREATED",
+                ":now": utc_now_iso(),
+            },
+        )
+        return "FIRST"
+    except ClientError as exc:
+        if exc.response["Error"]["Code"] != "ConditionalCheckFailedException":
+            raise
+
+    current = table.get_item(Key=key, ConsistentRead=True).get("Item") or {}
+    status = current.get("status")
+    if status == "PARSING":
+        return "RESUME"
+    if status == "PROCESSING" and "queuedAt" not in current:
+        return "RESUME"
+    return "SKIP"
 
 
 def _put_pending_idempotent(client, table_name, item: dict[str, Any]) -> None:
@@ -103,9 +143,15 @@ def _parse_rows(reader, import_id, max_rows, max_chars, default_language):
     if not reader.fieldnames:
         return [], 0, 0, [], "EMPTY_CSV"
 
-    norm_fields = {f.strip(): f for f in reader.fieldnames if f}
-    if len(norm_fields) != len(reader.fieldnames) or "" in norm_fields:
+    fields = [f.strip() if f else "" for f in reader.fieldnames]
+    if any(not f for f in fields):
         return [], 0, 0, [], "INVALID_CSV_HEADERS"
+    seen = set()
+    for field in fields:
+        if field.lower() in seen:
+            return [], 0, 0, [], "DUPLICATE_COLUMN_NAMES"
+        seen.add(field.lower())
+    norm_fields = {f: f for f in fields}
     if "text" not in norm_fields:
         return [], 0, 0, [], "MISSING_REQUIRED_COLUMN_TEXT"
 
@@ -196,7 +242,7 @@ def lambda_handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
         imp = table.get_item(
             Key={"PK": f"IMP#{import_id}", "SK": "META"}, ConsistentRead=True
         ).get("Item")
-        if not imp or imp.get("status") not in {"CREATED", "PROCESSING"}:
+        if not imp or imp.get("status") not in {"CREATED", "PARSING", "PROCESSING"}:
             continue
         if bucket != settings.bucket_name or imp.get("s3Key", key) != key:
             continue
@@ -223,7 +269,7 @@ def lambda_handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
                 Key={"PK": f"IMP#{import_id}", "SK": "META"},
                 UpdateExpression="SET sourceETag = :tag",
                 ConditionExpression=(
-                    "#st IN (:created, :proc) AND "
+                    "#st IN (:created, :parsing, :proc) AND "
                     "(attribute_not_exists(sourceETag) OR sourceETag = :tag)"
                 ),
                 ExpressionAttributeNames={"#st": "status"},
@@ -231,12 +277,23 @@ def lambda_handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
                     ":tag": etag,
                     ":created": "CREATED",
                     ":proc": "PROCESSING",
+                    ":parsing": "PARSING",
                 },
             )
         except ClientError as exc:
             if exc.response["Error"]["Code"] == "ConditionalCheckFailedException":
                 continue
             raise
+        claim = _claim_import(table, import_id)
+        if claim == "SKIP":
+            log_event(
+                stage="csv_parser_duplicate_event",
+                request_id=request_id,
+                import_id=import_id,
+                error_code="DUPLICATE_S3_EVENT_IGNORED",
+            )
+            continue
+
         valid_items, total_rows, invalid_rows, error_samples, fatal_err = (
             parse_csv_bytes(
                 raw_bytes=raw_bytes,
@@ -274,28 +331,31 @@ def lambda_handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
                     "invalidRows = :inv, errorSamples = :errs"
                     + ("" if valid_items else ", completedAt = :now")
                 ),
-                ConditionExpression="#st IN (:created, :proc)",
+                ConditionExpression=(
+                    "#st = :parsing OR (#st = :processing AND attribute_not_exists(queuedAt))"
+                ),
                 ExpressionAttributeNames={"#st": "status"},
                 ExpressionAttributeValues={
                     ":st": imp_status,
-                    **({} if valid_items else {":now": utc_now_iso()}),
-                    ":created": "CREATED",
-                    ":proc": "PROCESSING",
                     ":tot": total_rows,
                     ":val": len(valid_items),
                     ":inv": invalid_rows,
                     ":errs": error_samples,
+                    ":parsing": "PARSING",
+                    ":processing": "PROCESSING",
+                    **({} if valid_items else {":now": utc_now_iso()}),
                 },
             )
         except ClientError as exc:
-            if exc.response["Error"]["Code"] == "ConditionalCheckFailedException":
-                log_event(
-                    stage="csv_parser_duplicate_ignored",
-                    request_id=request_id,
-                    import_id=import_id,
-                )
-                continue
-            raise
+            if exc.response["Error"]["Code"] != "ConditionalCheckFailedException":
+                raise
+            log_event(
+                stage="csv_parser_duplicate_event",
+                request_id=request_id,
+                import_id=import_id,
+                error_code="IMPORT_ALREADY_PUBLISHED",
+            )
+            continue
 
         failed_sqs_entries: list[dict[str, Any]] = []
         messages = [
@@ -317,6 +377,13 @@ def lambda_handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
                 extra={"failedCount": len(failed_sqs_entries)},
             )
             raise RuntimeError("SQS_BATCH_SEND_PARTIAL_FAILURE")
+
+        # A retry may resume until every row has been queued successfully.
+        table.update_item(
+            Key={"PK": f"IMP#{import_id}", "SK": "META"},
+            UpdateExpression="SET queuedAt = :now",
+            ExpressionAttributeValues={":now": utc_now_iso()},
+        )
 
         log_event(
             stage="csv_parser_done",

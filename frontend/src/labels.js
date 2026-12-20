@@ -21,6 +21,7 @@ export const STATUS_LABEL = {
   DONE: 'Hoàn tất',
   FAILED: 'Lỗi',
   CREATED: 'Đã tạo',
+  PARSING: 'Đang đọc file',
   COMPLETED: 'Hoàn tất',
   COMPLETED_WITH_ERRORS: 'Hoàn tất (có lỗi)',
 };
@@ -61,6 +62,7 @@ export const ERROR_MESSAGE = {
   INVALID_UTF8_ENCODING: 'File không phải UTF-8 (hãy lưu lại ở dạng CSV UTF-8).',
   EMPTY_CSV: 'File CSV rỗng.',
   MISSING_REQUIRED_COLUMN_TEXT: 'Thiếu cột bắt buộc "text".',
+  DUPLICATE_COLUMN_NAMES: 'File CSV có tên cột bị trùng (ví dụ hai cột "text").',
   MAX_ROWS_EXCEEDED: 'File vượt quá số dòng tối đa.',
   REVIEW_NOT_FOUND: 'Không tìm thấy bình luận.',
   IMPORT_NOT_FOUND: 'Không tìm thấy import.',

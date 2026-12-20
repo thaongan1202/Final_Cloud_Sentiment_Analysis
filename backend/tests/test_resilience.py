@@ -55,8 +55,9 @@ def test_csv_headers_and_metadata():
             default_language="en",
         )
 
-    for header in [b"text,text", b"text, text ", b"text,"]:
-        assert rows(header + b"\nhello,world")[-1] == "INVALID_CSV_HEADERS"
+    for header in [b"text,text", b"text, text "]:
+        assert rows(header + b"\nhello,world")[-1] == "DUPLICATE_COLUMN_NAMES"
+    assert rows(b"text,\nhello,world")[-1] == "INVALID_CSV_HEADERS"
     assert rows(b"text,productId\nOK," + b"a" * 513)[3][0]["error"] == "INVALID_PRODUCT"
     call(
         _load_lambda("api_reviews"),

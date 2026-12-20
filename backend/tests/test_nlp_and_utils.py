@@ -109,3 +109,18 @@ def test_csv_parser_handles_quotes_bom_ansi_and_limits() -> None:
         default_language="en",
     )
     assert fatal_enc == "INVALID_UTF8_ENCODING"
+
+
+def test_csv_parser_rejects_duplicate_column_names() -> None:
+    csv_parser = _load_lambda("csv_parser")
+    for header in ("text,text,rating", "text, Text ,rating", "text,rating,rating"):
+        raw = f"{header}\nGreat product,Terrible product,1\n".encode("utf-8")
+        items, total, _, _, fatal = csv_parser.parse_csv_bytes(
+            raw_bytes=raw,
+            import_id="dup",
+            max_rows=100,
+            max_chars=1000,
+            default_language="en",
+        )
+        assert fatal == "DUPLICATE_COLUMN_NAMES", header
+        assert items == [] and total == 0

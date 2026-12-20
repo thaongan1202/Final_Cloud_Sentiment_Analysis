@@ -4,7 +4,7 @@ import { config } from '../config';
 import { StatusBadge, ErrorBox } from '../components';
 import { fmtDate, errText } from '../labels';
 
-const ACTIVE = ['CREATED', 'PROCESSING'];
+const ACTIVE = ['CREATED', 'PARSING', 'PROCESSING'];
 
 function Progress({ imp }) {
   const done = (imp.processed || 0) + (imp.failed || 0);
