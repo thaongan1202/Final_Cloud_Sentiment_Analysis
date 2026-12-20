@@ -7,4 +7,4 @@ s3_prefix = "feedback-sentiment-dev"
 region = "ap-southeast-2"
 confirm_changeset = true
 capabilities = "CAPABILITY_IAM"
-parameter_overrides = "EnvironmentName=dev AllowedOrigin=http://localhost:5173"
+parameter_overrides = "EnvironmentName=dev AllowedOrigin=https://final-cloud-sentiment-analysis.amplify.app"

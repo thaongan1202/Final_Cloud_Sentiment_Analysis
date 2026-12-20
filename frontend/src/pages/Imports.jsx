@@ -26,6 +26,7 @@ export default function Imports() {
   const [list, setList] = useState([]);
   const [selected, setSelected] = useState(null); // chi tiết import đang theo dõi
   const timer = useRef(null);
+  const fileInputRef = useRef(null);
 
   const watcher = useRef(0);
   const listing = useRef(0);
@@ -89,6 +90,7 @@ export default function Imports() {
       const presigned = created.upload || created.presignedPost;
       await uploadToS3(presigned, file);
       setFile(null);
+      if (fileInputRef.current) fileInputRef.current.value = '';
       watch(created.importId);
       refreshList();
     } catch (ex) { setError(ex); } finally { setBusy(false); }
@@ -120,10 +122,10 @@ export default function Imports() {
       <h2>Import CSV (luồng B)</h2>
       <div className="card">
         <p className="muted small">
-          Cột bắt buộc: <code>text</code>. Tuỳ chọn: <code>productId, rating (1-5), created_at (YYYY-MM-DD), language</code>. Ngày lọc/biểu đồ lấy theo <code>created_at</code>.
+          Cột bắt buộc: <code>text</code>. Tuỳ chọn: <code>productId, productName, rating (1-5), created_at (YYYY-MM-DD), language</code>. Ngày lọc/biểu đồ lấy theo <code>created_at</code>.
           Tối đa {config.maxRows.toLocaleString('vi-VN')} dòng, {(config.maxFileBytes / 1048576).toFixed(0)} MB, mã hóa UTF-8, bình luận ≤ {config.maxChars} ký tự, tiếng Anh (cột <code>language</code> nếu có phải là <code>en</code>).
         </p>
-        <input type="file" accept=".csv,text/csv" onChange={pick} />
+        <input ref={fileInputRef} type="file" accept=".csv,text/csv" onChange={pick} />
         {fileErr && <div className="alert error">{fileErr}</div>}
         <button className="btn primary" disabled={!file || busy || retrying} onClick={upload}>{busy ? 'Đang tải lên…' : 'Tải lên & phân tích'}</button>
       </div>

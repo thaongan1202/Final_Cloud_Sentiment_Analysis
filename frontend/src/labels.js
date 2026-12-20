@@ -78,4 +78,8 @@ export function confidenceBand(score) {
 }
 
 export const pct = (n, d) => (d ? ((n / d) * 100).toFixed(1) + '%' : '0%');
-export const fmtDate = (s) => (s ? new Date(s).toLocaleString('vi-VN') : '-');
+export const fmtDate = (s) => {
+  if (!s) return '-';
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s.split('-').reverse().join('/');
+  return new Date(s).toLocaleString('vi-VN');
+};

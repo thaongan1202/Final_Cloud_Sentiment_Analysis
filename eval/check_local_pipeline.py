@@ -11,6 +11,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "backend/layers/common"))
+sys.path.insert(0, str(ROOT / "backend/tests"))
 
 # Bộ thử chỉ sử dụng tài nguyên giả lập của Moto.
 os.environ.update(
@@ -24,6 +25,7 @@ os.environ.update(
 )
 
 import boto3  # noqa: E402
+from conftest import ADMIN_CONTEXT  # noqa: E402
 from moto import mock_aws  # noqa: E402
 
 spec = importlib.util.spec_from_file_location(
@@ -66,7 +68,12 @@ def check_s3_replay() -> bool:
     worker = helpers._load_lambda("sentiment_worker")
     dashboard = helpers._load_lambda("api_dashboard")
     response = imports.lambda_handler(
-        {"routeKey": "POST /imports", "body": json.dumps({"fileName": "sample.csv", "fileSize": 40})}, None
+        {
+            "requestContext": ADMIN_CONTEXT,
+            "routeKey": "POST /imports",
+            "body": json.dumps({"fileName": "sample.csv", "fileSize": 40}),
+        },
+        None,
     )
     data = json.loads(response["body"])
     key = data["s3Key"]
@@ -92,7 +99,9 @@ def check_s3_replay() -> bool:
             sqs.delete_message(QueueUrl=queue_url, ReceiptHandle=message["ReceiptHandle"])
 
     def total() -> int:
-        result = dashboard.lambda_handler({"routeKey": "GET /dashboard/summary"}, None)
+        result = dashboard.lambda_handler(
+            {"requestContext": ADMIN_CONTEXT, "routeKey": "GET /dashboard/summary"}, None
+        )
         return int(json.loads(result["body"])["total"])
 
     parser.lambda_handler(event, None)

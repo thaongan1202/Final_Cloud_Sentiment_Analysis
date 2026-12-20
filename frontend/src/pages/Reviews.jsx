@@ -9,10 +9,17 @@ const lastDay = (ym) => { const [y, m] = ym.split('-').map(Number); return `${ym
 
 export default function Reviews() {
   const [filters, setFilters] = useState({ sentiment: '', month: thisMonth(), q: '', needsReview: false });
+  const [debouncedQ, setDebouncedQ] = useState('');
   const [items, setItems] = useState([]);
   const [cursor, setCursor] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
+
+  useEffect(() => {
+    if (!filters.q) { setDebouncedQ(''); return; }
+    const t = setTimeout(() => setDebouncedQ(filters.q), 300);
+    return () => clearTimeout(t);
+  }, [filters.q]);
 
   const requestId = useRef(0);
   const load = useCallback(async (reset, cur) => {
@@ -26,7 +33,7 @@ export default function Reviews() {
         sentiment: filters.sentiment,
         month: filters.month,
         ...range,
-        q: filters.q.trim().toLowerCase(),
+        q: debouncedQ.trim().toLowerCase(),
         needsReview: filters.needsReview ? 'true' : '',
         cursor: reset ? '' : cur,
       });
@@ -34,7 +41,7 @@ export default function Reviews() {
       setItems((prev) => (reset ? r.items : [...prev, ...r.items]));
       setCursor(r.nextCursor || null);
     } catch (ex) { if (id === requestId.current) setError(ex); } finally { if (id === requestId.current) setLoading(false); }
-  }, [filters]);
+  }, [filters.sentiment, filters.month, filters.needsReview, debouncedQ]);
 
   useEffect(() => { load(true); }, [load]);
 
@@ -75,6 +82,7 @@ export default function Reviews() {
           <input value={filters.q} onChange={set('q')} placeholder="vd: battery" />
         </label>
         <label className="inline"><input type="checkbox" checked={filters.needsReview} onChange={set('needsReview')} /> Chỉ hiện “cần kiểm tra”</label>
+        <button className="btn ghost" type="button" disabled={loading} onClick={() => load(true)}>Làm mới</button>
       </div>
       <p className="muted small">Lọc tháng theo ngày của bình luận (cột created_at trong CSV), không phải ngày import. Tìm kiếm chỉ hỗ trợ chuỗi con trong phạm vi tháng/nhãn đã chọn (giới hạn của DynamoDB, mục 7.4 – AP6).</p>
       <ErrorBox error={error} />
