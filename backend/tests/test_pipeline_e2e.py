@@ -190,3 +190,75 @@ def test_flow_b_csv_to_worker_and_idempotency() -> None:
     assert summary["total"] == 2
     assert summary["positive"] == 1
     assert summary["negative"] == 1
+
+    # 6. S3 event replay (at-least-once delivery): the same ObjectCreated event arrives again.
+    #    Already-DONE reviews must stay DONE and dashboard totals must not change.
+    s3_event = {
+        "Records": [
+            {
+                "s3": {
+                    "bucket": {"name": os.environ["BUCKET_NAME"]},
+                    "object": {"key": s3_key},
+                }
+            }
+        ]
+    }
+    csv_parser.lambda_handler(s3_event, None)
+    replay_msgs = sqs.receive_message(QueueUrl=q_url, MaxNumberOfMessages=10).get("Messages", [])
+    assert replay_msgs == []
+
+    table = boto3.resource("dynamodb", region_name="ap-southeast-2").Table(os.environ["TABLE_NAME"])
+    for row in (1, 2):
+        item = table.get_item(Key={"PK": f"REV#{import_id}_{row:06d}", "SK": "META"})["Item"]
+        assert item["status"] == "DONE"
+
+    summary_after = json.loads(
+        api_dashboard.lambda_handler({"routeKey": "GET /dashboard/summary"}, None)["body"]
+    )
+    assert summary_after["total"] == 2
+    imp_after = json.loads(
+        api_imports.lambda_handler(
+            {"routeKey": "GET /imports/{id}", "pathParameters": {"id": import_id}},
+            None,
+        )["body"]
+    )
+    assert imp_after["status"] == "COMPLETED"
+
+
+@mock_aws
+def test_csv_parser_resumes_after_partial_failure() -> None:
+    """If the first attempt stopped before queueing (status PARSING), a retry still finishes the import."""
+    s3, sqs, q_url = _setup_aws_resources()
+    api_imports = _load_lambda("api_imports")
+    csv_parser = _load_lambda("csv_parser")
+
+    imp_data = json.loads(
+        api_imports.lambda_handler(
+            {"routeKey": "POST /imports", "body": json.dumps({"fileName": "r.csv", "fileSize": 64})},
+            None,
+        )["body"]
+    )
+    import_id, s3_key = imp_data["importId"], imp_data["s3Key"]
+    s3.put_object(
+        Bucket=os.environ["BUCKET_NAME"], Key=s3_key, Body=b"text\nGreat value for money\n"
+    )
+
+    table = boto3.resource("dynamodb", region_name="ap-southeast-2").Table(os.environ["TABLE_NAME"])
+    # Simulate a crash right after the claim: import is PARSING, nothing queued yet.
+    table.update_item(
+        Key={"PK": f"IMP#{import_id}", "SK": "META"},
+        UpdateExpression="SET #st = :p",
+        ExpressionAttributeNames={"#st": "status"},
+        ExpressionAttributeValues={":p": "PARSING"},
+    )
+    event = {
+        "Records": [
+            {"s3": {"bucket": {"name": os.environ["BUCKET_NAME"]}, "object": {"key": s3_key}}}
+        ]
+    }
+    csv_parser.lambda_handler(event, None)
+    msgs = sqs.receive_message(QueueUrl=q_url, MaxNumberOfMessages=10).get("Messages", [])
+    assert len(msgs) == 1
+    imp = table.get_item(Key={"PK": f"IMP#{import_id}", "SK": "META"})["Item"]
+    assert imp["status"] == "PROCESSING"
+    assert "queuedAt" in imp

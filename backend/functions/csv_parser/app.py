@@ -31,6 +31,56 @@ def _fail_import(table_name: str, import_id: str, reason: str) -> None:
     )
 
 
+def _claim_import(table: Any, import_id: str) -> str:
+    """Decide how to handle an S3 event for this import (S3 delivers events at-least-once).
+
+    Returns:
+      "FIRST"  - first delivery: import moved CREATED -> PARSING, nothing written yet.
+      "RESUME" - an earlier attempt stopped before every row was queued; redo it safely.
+      "SKIP"   - rows were already parsed and queued: this is a replayed event, ignore it.
+    """
+    key = {"PK": f"IMP#{import_id}", "SK": "META"}
+    try:
+        table.update_item(
+            Key=key,
+            UpdateExpression="SET #st = :parsing, parseStartedAt = :now",
+            ConditionExpression="attribute_not_exists(PK) OR #st = :created",
+            ExpressionAttributeNames={"#st": "status"},
+            ExpressionAttributeValues={
+                ":parsing": "PARSING",
+                ":created": "CREATED",
+                ":now": utc_now_iso(),
+            },
+        )
+        return "FIRST"
+    except ClientError as exc:
+        if exc.response["Error"]["Code"] != "ConditionalCheckFailedException":
+            raise
+
+    current = table.get_item(Key=key, ConsistentRead=True).get("Item") or {}
+    status = current.get("status")
+    if status == "PARSING":
+        return "RESUME"
+    if status == "PROCESSING" and "queuedAt" not in current:
+        return "RESUME"
+    return "SKIP"
+
+
+def _put_items_if_pending(table: Any, items: list[dict[str, Any]]) -> None:
+    """Write review rows only if they are new or still PENDING (never reset DONE/FAILED rows)."""
+    for item in items:
+        try:
+            table.put_item(
+                Item=item,
+                ConditionExpression="attribute_not_exists(PK) OR #st = :pending",
+                ExpressionAttributeNames={"#st": "status"},
+                ExpressionAttributeValues={":pending": "PENDING"},
+            )
+        except ClientError as exc:
+            if exc.response["Error"]["Code"] != "ConditionalCheckFailedException":
+                raise
+
+
 def _send_batch_with_retry(sqs_client: Any, queue_url: str, messages: list[dict[str, str]]) -> list[dict[str, Any]]:
     """Send up to 10 messages via SendMessageBatch and retry Failed entries."""
     pending = [
@@ -67,7 +117,16 @@ def parse_csv_bytes(
     if not reader.fieldnames:
         return [], 0, 0, [], "EMPTY_CSV"
 
-    norm_fields = {f.strip(): f for f in reader.fieldnames if f}
+    stripped_fields = [f.strip() for f in reader.fieldnames if f and f.strip()]
+    # csv.DictReader silently keeps only the LAST value of a repeated header, so a file with
+    # two "text" columns would be analysed with the wrong column. Reject it explicitly.
+    seen_fields: set[str] = set()
+    for field in stripped_fields:
+        if field.lower() in seen_fields:
+            return [], 0, 0, [], "DUPLICATE_COLUMN_NAMES"
+        seen_fields.add(field.lower())
+
+    norm_fields = {f: f for f in stripped_fields}
     if "text" not in norm_fields:
         return [], 0, 0, [], "MISSING_REQUIRED_COLUMN_TEXT"
 
@@ -144,6 +203,18 @@ def lambda_handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
             continue
         import_id = parts[1]
 
+        # S3 event notifications are delivered at-least-once. Claim the import first so a
+        # replayed event never rewrites reviews that the worker already moved to DONE.
+        claim = _claim_import(table, import_id)
+        if claim == "SKIP":
+            log_event(
+                stage="csv_parser_duplicate_event",
+                request_id=request_id,
+                import_id=import_id,
+                error_code="DUPLICATE_S3_EVENT_IGNORED",
+            )
+            continue
+
         if not key.lower().endswith(".csv"):
             _fail_import(settings.table_name, import_id, "ONLY_CSV_ALLOWED")
             continue
@@ -171,32 +242,49 @@ def lambda_handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
             )
             continue
 
-        # Write PENDING reviews idempotently: batch write for speed, skipping duplicates
-        # Since reviewId is deterministic (importId_rowIdx), re-runs safely overwrite identical PENDING
-        # unless already processed; check existing status only when needed or use conditional Put on small batches.
-        with table.batch_writer() as batch:
-            for item in valid_items:
-                try:
+        if claim == "FIRST":
+            # First delivery: no review of this import exists yet, batch write is safe and fast.
+            with table.batch_writer() as batch:
+                for item in valid_items:
                     batch.put_item(Item=item)
-                except ClientError:
-                    raise
+        else:
+            # A previous attempt stopped half-way (claim == "RESUME"): only (re)write rows that do
+            # not exist yet or are still PENDING, never touch PROCESSING / DONE / FAILED rows.
+            _put_items_if_pending(table, valid_items)
 
         imp_status = "PROCESSING" if valid_items else "COMPLETED_WITH_ERRORS"
-        table.update_item(
-            Key={"PK": f"IMP#{import_id}", "SK": "META"},
-            UpdateExpression=(
-                "SET #st = :st, totalRows = :tot, validRows = :val, "
-                "invalidRows = :inv, errorSamples = :errs"
-            ),
-            ExpressionAttributeNames={"#st": "status"},
-            ExpressionAttributeValues={
-                ":st": imp_status,
-                ":tot": total_rows,
-                ":val": len(valid_items),
-                ":inv": invalid_rows,
-                ":errs": error_samples,
-            },
-        )
+        try:
+            table.update_item(
+                Key={"PK": f"IMP#{import_id}", "SK": "META"},
+                UpdateExpression=(
+                    "SET #st = :st, totalRows = :tot, validRows = :val, "
+                    "invalidRows = :inv, errorSamples = :errs"
+                ),
+                ConditionExpression=(
+                    "#st = :parsing OR (#st = :processing AND attribute_not_exists(queuedAt))"
+                ),
+                ExpressionAttributeNames={"#st": "status"},
+                ExpressionAttributeValues={
+                    ":st": imp_status,
+                    ":tot": total_rows,
+                    ":val": len(valid_items),
+                    ":inv": invalid_rows,
+                    ":errs": error_samples,
+                    ":parsing": "PARSING",
+                    ":processing": "PROCESSING",
+                },
+            )
+        except ClientError as exc:
+            if exc.response["Error"]["Code"] != "ConditionalCheckFailedException":
+                raise
+            # Another concurrent delivery of the same event already published the counts.
+            log_event(
+                stage="csv_parser_duplicate_event",
+                request_id=request_id,
+                import_id=import_id,
+                error_code="IMPORT_ALREADY_PUBLISHED",
+            )
+            continue
 
         failed_sqs_entries: list[dict[str, Any]] = []
         messages = [
@@ -216,6 +304,13 @@ def lambda_handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
                 extra={"failedCount": len(failed_sqs_entries)},
             )
             raise RuntimeError("SQS_BATCH_SEND_PARTIAL_FAILURE")
+
+        # Mark that every row was queued: from now on a replayed S3 event is ignored.
+        table.update_item(
+            Key={"PK": f"IMP#{import_id}", "SK": "META"},
+            UpdateExpression="SET queuedAt = :now",
+            ExpressionAttributeValues={":now": utc_now_iso()},
+        )
 
         log_event(
             stage="csv_parser_done",
