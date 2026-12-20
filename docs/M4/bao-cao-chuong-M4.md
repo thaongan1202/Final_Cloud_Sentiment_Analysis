@@ -103,10 +103,10 @@ Hạn chế riêng của giao diện: polling thay vì đẩy thời gian thực
 ### 12.1 Phân công
 | Thành viên | Vai trò | Phụ trách chính | Tiêu chí |
 |---|---|---|---|
-| M1 [tên, MSSV] | Cloud và hạ tầng | Template SAM, API Gateway + JWT, Cognito, IAM, CloudWatch/SNS, Budgets, deploy & dọn dẹp | C01–C04, C21–C28, C31–C32 |
-| M2 [tên, MSSV] | NLP và chất lượng | Layer `common` (chuẩn hóa, VADER + YAKE, quy tắc needsReview), `api-reviews`, đánh giá chất lượng trên `eval/`, đo chi phí | C05, C07, C08, C14, C29, C30 |
-| M3 [tên, MSSV] | Dữ liệu và pipeline | DynamoDB, `csv-parser`, `api-imports`, SQS/DLQ, `api-dashboard`, kịch bản F1–F7 | C06, C09–C13, C16–C20 |
-| M4 [tên, MSSV] | Frontend và tích hợp | React + Vite, Amplify, kiểm thử E2E, kịch bản demo, tổng hợp báo cáo & slide | C01, C12, C15, C17, demo |
+| M1 · Phạm Thị Thảo Ngân (24133041) | Cloud và hạ tầng | Template SAM, API Gateway + JWT, Cognito, IAM, CloudWatch/SNS, Budgets, deploy & dọn dẹp | C01–C04, C21–C28, C31–C32 |
+| M2 · Tô Thủy Tiên (24133062) | NLP và chất lượng | Layer `common` (chuẩn hóa, VADER + YAKE, quy tắc needsReview), `api-reviews`, đánh giá chất lượng trên `eval/`, đo chi phí | C05, C07, C08, C14, C29, C30 |
+| M3 · Lâm Ngọc Yến Vy (24133076) | Dữ liệu và pipeline | DynamoDB, `csv-parser`, `api-imports`, SQS/DLQ, `api-dashboard`, kịch bản F1–F7 | C06, C09–C13, C16–C20 |
+| M4 · Trần Thị Quế Trân (24133067) | Frontend và tích hợp | React + Vite, Amplify, kiểm thử E2E, kịch bản demo, tổng hợp báo cáo & slide | C01, C12, C15, C17, demo |
 
 Việc chung: mỗi người tự deploy một stack (X1); review chéo M1↔M3, M2↔M4 (X3); họp "đảo vai" (X4); người không viết chức năng thực hiện nghiệm thu (X5); demo thử 2 lần (X7).
 

@@ -1,0 +1,4 @@
+dataset,reference,n,before,after
+calibration_100_annotator1,annotator1_label,100,51,56
+test_350_annotator1,annotator1_label,350,181,196
+hard_cases_40,gold_label,40,18,22

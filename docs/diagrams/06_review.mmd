@@ -1,0 +1,11 @@
+sequenceDiagram
+    participant A0 as React
+    participant A1 as api_reviews
+    participant A2 as Layer NLP
+    participant A3 as DynamoDB
+    A0->>A1: POST /reviews qua API
+    A1->>A2: Kiểm tra và chuẩn hóa
+    A2->>A1: Nhãn, điểm, cụm và cờ
+    A1->>A3: Ghi REV và bộ đếm
+    A3->>A1: Giao dịch thành công
+    A1->>A0: 201 và reviewId

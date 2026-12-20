@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { listReviews, setNeedsReview, retryReview } from '../api';
 import { SENTIMENTS, SENTIMENT_LABEL, fmtDate } from '../labels';
 import { SentimentBadge, StatusBadge, Confidence, Reasons, KeyPhrases, ErrorBox } from '../components';
@@ -14,7 +14,9 @@ export default function Reviews() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
 
+  const requestId = useRef(0);
   const load = useCallback(async (reset, cur) => {
+    const id = ++requestId.current;
     setLoading(true); setError(null);
     try {
       // Backend: có sentiment -> query GSI1 theo khoảng from/to; không có -> GSI2 theo month
@@ -28,9 +30,10 @@ export default function Reviews() {
         needsReview: filters.needsReview ? 'true' : '',
         cursor: reset ? '' : cur,
       });
+      if (id !== requestId.current) return;
       setItems((prev) => (reset ? r.items : [...prev, ...r.items]));
       setCursor(r.nextCursor || null);
-    } catch (ex) { setError(ex); } finally { setLoading(false); }
+    } catch (ex) { if (id === requestId.current) setError(ex); } finally { if (id === requestId.current) setLoading(false); }
   }, [filters]);
 
   useEffect(() => { load(true); }, [load]);
@@ -38,14 +41,21 @@ export default function Reviews() {
   const set = (k) => (e) => setFilters({ ...filters, [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.value });
 
   async function toggleFlag(r) {
+    const id = requestId.current;
     try {
+      if (filters.needsReview && r.needsReview) {
+        await setNeedsReview(r.reviewId || r.id, false);
+        if (id === requestId.current) await load(true);
+        return;
+      }
       const updated = await setNeedsReview(r.reviewId || r.id, !r.needsReview);
       setItems((arr) => arr.map((x) => ((x.reviewId || x.id) === (r.reviewId || r.id) ? { ...x, ...(updated.review || updated), needsReview: !r.needsReview } : x)));
     } catch (ex) { setError(ex); }
   }
 
   async function retry(r) {
-    try { await retryReview(r.reviewId || r.id); load(true); } catch (ex) { setError(ex); }
+    const id = requestId.current;
+    try { await retryReview(r.reviewId || r.id); if (id === requestId.current) load(true); } catch (ex) { setError(ex); }
   }
 
   return (
@@ -86,10 +96,11 @@ export default function Reviews() {
               </td>
             </tr>
           ))}
-          {!items.length && !loading && <tr><td colSpan={7} className="muted">Không có bình luận phù hợp.</td></tr>}
+          {!items.length && !loading && !cursor && <tr><td colSpan={7} className="muted">Không có bình luận phù hợp.</td></tr>}
         </tbody>
       </table>
       {loading && <p className="muted">Đang tải…</p>}
+      {cursor && !loading && !items.length && <p>Chưa có kết quả trên các trang đã đọc. Tải thêm để tìm tiếp.</p>}
       {cursor && !loading && <button className="btn" onClick={() => load(false, cursor)}>Tải thêm</button>}
     </div>
   );

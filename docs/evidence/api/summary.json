@@ -1,0 +1,11 @@
+{
+  "total": 11,
+  "positive": 3,
+  "negative": 5,
+  "neutral": 0,
+  "mixed": 3,
+  "failed": 0,
+  "satisfactionRate": 0.2727,
+  "negativeRate": 0.4545,
+  "attentionRate": 0.7273
+}

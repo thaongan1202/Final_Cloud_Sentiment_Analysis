@@ -10,7 +10,7 @@
 | 2. Kiến trúc AWS | Sơ đồ, vì sao 5 Lambda / SQS / Cognito, dịch vụ đã loại | Mục 4, 5 | M1 |
 | 3. Luồng dữ liệu | Luồng A, B, vòng đời trạng thái, idempotency | Mục 6 | M3 |
 | 4. Cơ sở dữ liệu | FeedbackTable, GSI, access pattern, bộ đếm | Mục 7 | M3 |
-| 5. Pipeline phân tích | Comprehend, chuẩn hóa, needsReview, MIXED | Mục 8.1–8.3 | M2 |
+| 5. Pipeline phân tích | VADER + YAKE trong Layer (ADR-01), chuẩn hóa, needsReview, MIXED | Mục 8.1–8.3, ADR-01 | M2 |
 | 6. Frontend | Màn hình, tích hợp Cognito/API/S3, polling, ảnh UI | `frontend/` | **M4** |
 | 7. Triển khai | SAM, Amplify, CORS, thứ tự deploy, dọn dẹp | Mục 9 | M1 |
 | 8. Bảo mật & giám sát | JWT, IAM, presigned POST, alarm, log | Mục 10 | M1 |
@@ -27,7 +27,7 @@
 5. Luồng A (đồng bộ)
 6. Luồng B (bất đồng bộ) + idempotency/lease
 7. Thiết kế DynamoDB & bộ đếm
-8. Pipeline Comprehend & nhãn MIXED, cờ cần kiểm tra
+8. Pipeline VADER + YAKE (ADR-01) & nhãn MIXED, cờ cần kiểm tra
 9. Giao diện (ảnh chụp Dashboard / Import / Danh sách)
 10. Demo trực tiếp (xem demo-script.md)
 11. Bảo mật & giám sát

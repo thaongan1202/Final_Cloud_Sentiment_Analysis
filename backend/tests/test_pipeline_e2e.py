@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 
 import boto3
+from conftest import ADMIN_CONTEXT
 from moto import mock_aws
 
 
@@ -85,7 +86,7 @@ def test_flow_a_and_dashboard_summary() -> None:
 
     resp = api_reviews.lambda_handler(
         {
-            "routeKey": "POST /reviews",
+            "requestContext": ADMIN_CONTEXT, "routeKey": "POST /reviews",
             "body": json.dumps(
                 {
                     "text": "Excellent coffee maker, heats up super fast and very quiet!",
@@ -102,7 +103,7 @@ def test_flow_a_and_dashboard_summary() -> None:
     assert created["sentiment"] == "POSITIVE"
     assert created["status"] == "DONE"
 
-    dash = api_dashboard.lambda_handler({"routeKey": "GET /dashboard/summary"}, None)
+    dash = api_dashboard.lambda_handler({"requestContext": ADMIN_CONTEXT, "routeKey": "GET /dashboard/summary"}, None)
     assert dash["statusCode"] == 200
     summary = json.loads(dash["body"])
     assert summary["total"] == 1
@@ -121,7 +122,7 @@ def test_flow_b_csv_to_worker_and_idempotency() -> None:
     # 1. Create import & get presigned POST
     imp_resp = api_imports.lambda_handler(
         {
-            "routeKey": "POST /imports",
+            "requestContext": ADMIN_CONTEXT, "routeKey": "POST /imports",
             "body": json.dumps({"fileName": "batch.csv", "fileSize": 256}),
         },
         None,
@@ -177,7 +178,7 @@ def test_flow_b_csv_to_worker_and_idempotency() -> None:
     # 5. Verify import status COMPLETED & dashboard counts == 2
     imp_status = json.loads(
         api_imports.lambda_handler(
-            {"routeKey": "GET /imports/{id}", "pathParameters": {"id": import_id}},
+            {"requestContext": ADMIN_CONTEXT, "routeKey": "GET /imports/{id}", "pathParameters": {"id": import_id}},
             None,
         )["body"]
     )
@@ -185,7 +186,7 @@ def test_flow_b_csv_to_worker_and_idempotency() -> None:
     assert imp_status["processed"] == 2
 
     summary = json.loads(
-        api_dashboard.lambda_handler({"routeKey": "GET /dashboard/summary"}, None)["body"]
+        api_dashboard.lambda_handler({"requestContext": ADMIN_CONTEXT, "routeKey": "GET /dashboard/summary"}, None)["body"]
     )
     assert summary["total"] == 2
     assert summary["positive"] == 1
@@ -213,12 +214,14 @@ def test_flow_b_csv_to_worker_and_idempotency() -> None:
         assert item["status"] == "DONE"
 
     summary_after = json.loads(
-        api_dashboard.lambda_handler({"routeKey": "GET /dashboard/summary"}, None)["body"]
+        api_dashboard.lambda_handler(
+            {"requestContext": ADMIN_CONTEXT, "routeKey": "GET /dashboard/summary"}, None
+        )["body"]
     )
     assert summary_after["total"] == 2
     imp_after = json.loads(
         api_imports.lambda_handler(
-            {"routeKey": "GET /imports/{id}", "pathParameters": {"id": import_id}},
+            {"requestContext": ADMIN_CONTEXT, "routeKey": "GET /imports/{id}", "pathParameters": {"id": import_id}},
             None,
         )["body"]
     )
@@ -234,7 +237,7 @@ def test_csv_parser_resumes_after_partial_failure() -> None:
 
     imp_data = json.loads(
         api_imports.lambda_handler(
-            {"routeKey": "POST /imports", "body": json.dumps({"fileName": "r.csv", "fileSize": 64})},
+            {"requestContext": ADMIN_CONTEXT, "routeKey": "POST /imports", "body": json.dumps({"fileName": "r.csv", "fileSize": 64})},
             None,
         )["body"]
     )

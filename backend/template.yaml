@@ -207,6 +207,8 @@ Resources:
     Type: AWS::Cognito::UserPool
     Properties:
       UserPoolName: !Sub feedback-sentiment-users-${EnvironmentName}
+      AdminCreateUserConfig:
+        AllowAdminCreateUserOnly: true
       UsernameAttributes:
         - email
       AutoVerifiedAttributes:
@@ -523,6 +525,78 @@ Resources:
       AlarmActions:
         - !Ref AlarmTopic
 
+  FeedbackDashboard:
+    Type: AWS::CloudWatch::Dashboard
+    Properties:
+      DashboardName: !Sub feedback-sentiment-${EnvironmentName}
+      DashboardBody: !Sub |
+        {
+          "widgets": [
+            {
+              "type": "metric",
+              "x": 0, "y": 0, "width": 12, "height": 6,
+              "properties": {
+                "title": "HTTP API Requests & Errors",
+                "region": "${AWS::Region}",
+                "period": 60,
+                "stat": "Sum",
+                "metrics": [
+                  ["AWS/ApiGateway", "Count", "ApiId", "${HttpApi}", "Stage", "${EnvironmentName}"],
+                  [".", "4xx", ".", ".", ".", "."],
+                  [".", "5xx", ".", ".", ".", "."]
+                ]
+              }
+            },
+            {
+              "type": "metric",
+              "x": 12, "y": 0, "width": 12, "height": 6,
+              "properties": {
+                "title": "SQS Queue & DLQ Depth",
+                "region": "${AWS::Region}",
+                "period": 60,
+                "stat": "Maximum",
+                "metrics": [
+                  ["AWS/SQS", "ApproximateNumberOfMessagesVisible", "QueueName", "${ReviewQueue.QueueName}"],
+                  [".", "ApproximateNumberOfMessagesNotVisible", ".", "."],
+                  [".", "ApproximateNumberOfMessagesVisible", ".", "${ReviewDLQ.QueueName}"]
+                ]
+              }
+            },
+            {
+              "type": "metric",
+              "x": 0, "y": 6, "width": 12, "height": 6,
+              "properties": {
+                "title": "Lambda Invocations & Errors",
+                "region": "${AWS::Region}",
+                "period": 60,
+                "stat": "Sum",
+                "metrics": [
+                  ["AWS/Lambda", "Invocations", "FunctionName", "${ApiReviewsFunction}"],
+                  [".", "Errors", ".", "${ApiReviewsFunction}"],
+                  [".", "Invocations", ".", "${CsvParserFunction}"],
+                  [".", "Errors", ".", "${CsvParserFunction}"],
+                  [".", "Invocations", ".", "${SentimentWorkerFunction}"],
+                  [".", "Errors", ".", "${SentimentWorkerFunction}"]
+                ]
+              }
+            },
+            {
+              "type": "metric",
+              "x": 12, "y": 6, "width": 12, "height": 6,
+              "properties": {
+                "title": "DynamoDB Consumed Capacity",
+                "region": "${AWS::Region}",
+                "period": 60,
+                "stat": "Sum",
+                "metrics": [
+                  ["AWS/DynamoDB", "ConsumedReadCapacityUnits", "TableName", "${FeedbackTable}"],
+                  [".", "ConsumedWriteCapacityUnits", ".", "${FeedbackTable}"]
+                ]
+              }
+            }
+          ]
+        }
+
 Outputs:
   ApiUrl:
     Value: !Sub "https://${HttpApi}.execute-api.${AWS::Region}.amazonaws.com/${EnvironmentName}"
@@ -538,3 +612,5 @@ Outputs:
     Value: !Ref ReviewQueue
   DlqUrl:
     Value: !Ref ReviewDLQ
+  DashboardName:
+    Value: !Ref FeedbackDashboard

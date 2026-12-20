@@ -1,0 +1,13 @@
+digraph G {
+ graph [pad=0.15, bgcolor="white", nodesep=0.27,ranksep=0.4]
+ node [shape=box,style="rounded,filled",color="#9bb9d0",fillcolor="#eef5fa",fontname="Arial",fontcolor="#102d45",fontsize=16,margin="0.17,0.12"]
+ edge [arrowsize=0.75,color="#347475",fontname="Arial",fontsize=13,fontcolor="#29576c"]
+
+ web[label="Amplify • SPA"];u[label="Trình duyệt"];web->u
+ subgraph cluster_s {label="AWS • ap-southeast-2 • cấu hình SAM";fontname="Arial";color="#9bb9d0";margin=18
+ gw[label="HTTP API"];l[label="3 Lambda API"];p[label="Lambda parser"];q[label="SQS"];w[label="Lambda worker"];d[label="DynamoDB"];m[label="CloudWatch"];sn[label="SNS tùy chọn"]
+ gw->l;S3->p->q->w;q->DLQ[label="redrive"];{l p w}->d;{w DLQ}->m[style=dashed];m->sn[label="alarm"]
+ }
+ u->{Cognito gw S3}
+
+}

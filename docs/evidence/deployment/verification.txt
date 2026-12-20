@@ -1,0 +1,35 @@
+52 files | forbidden paths and credential-pattern check PASS
+frontend/src/auth.js login PASS
+backend/layers/common/common/http_utils.py admin_api PASS
+backend/layers/common/common/analyzer.py analyze_text PASS
+backend/functions/csv_parser/app.py parse_csv_bytes PASS
+backend/functions/sentiment_worker/app.py lambda_handler PASS
+backend/functions/api_dashboard/app.py _handle_summary PASS
+frontend/src/pages/Reviews.jsx Reviews PASS
+12 HTTP API functions PASS
+TOC and caption lists match PDF pages
+9 screenshots PASS
+Temporary archive extraction and byte comparison PASS
+compileall PASS, NLP report comparison PASS
+.............................                                            [100%]
+29 passed in 2.73s
+
+> feedback-sentiment-frontend@1.1.0 build
+> vite build
+
+vite v5.4.8 building for production...
+transforming...
+✓ 710 modules transformed.
+rendering chunks...
+computing gzip size...
+dist/index.html                      0.42 kB │ gzip:   0.28 kB
+dist/assets/index-jZWQKwcL.css       3.17 kB │ gzip:   1.21 kB
+dist/assets/index-C1Rbjiwi.js      279.18 kB │ gzip:  89.78 kB
+dist/assets/Dashboard-BNjVztoc.js  403.41 kB │ gzip: 110.63 kB
+✓ built in 1.03s
+Recharts 2.12.7 deprecation warning during npm ci.
+template.yaml is a valid SAM Template
+Building layer 'CommonLayer'
+Build Succeeded
+Group10_24133041_24133076_24133067_24133062.zip
+SHA-256 be8c742b82860aea1b1aa4c2f08b14e986063ef0a97aea95e57536f38cd737ae

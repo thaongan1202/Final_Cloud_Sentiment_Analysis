@@ -1,0 +1,31 @@
+Chrome 159.0.8154.108
+GET /dashboard/summary 200
+GET /dashboard/timeseries 200
+GET /dashboard/keyphrases 200
+POST /reviews 201
+GET /imports 200
+POST /imports 201
+GET /imports/{id} 200
+GET /imports 200
+GET /imports 200
+POST /imports 201
+GET /imports/{id} 200
+GET /imports 200
+GET /imports 200
+GET /reviews 200
+GET /reviews 200
+GET /reviews 200
+PATCH /reviews/{id} 200
+GET /reviews 200
+PATCH /reviews/{id} 200
+GET /reviews 200
+GET /dashboard/summary 200
+GET /dashboard/timeseries 200
+GET /dashboard/keyphrases 200
+GET /dashboard/summary 403
+GET /dashboard/timeseries 403
+GET /dashboard/keyphrases 403
+GET /dashboard/summary 401
+GET /dashboard/timeseries 401
+GET /dashboard/keyphrases 401
+PASS {'total': 11, 'positive': 3, 'negative': 5, 'neutral': 0, 'mixed': 3, 'failed': 0, 'satisfactionRate': 0.2727, 'negativeRate': 0.4545, 'attentionRate': 0.7273} {'REV#': 11, 'IMP#': 2, 'KP#': 50, 'STATS#DAY': 7, 'STATS#GLOBAL': 8}

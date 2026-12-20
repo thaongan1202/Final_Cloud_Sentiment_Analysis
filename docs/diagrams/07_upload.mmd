@@ -1,0 +1,14 @@
+sequenceDiagram
+    participant A0 as React
+    participant A1 as api_imports
+    participant A2 as S3
+    participant A3 as Parser
+    participant A4 as DDB và SQS
+    A0->>A1: Tên tệp và số byte
+    A1->>A4: Tạo IMP trong DynamoDB
+    A1->>A0: Form ký có hạn 300 s
+    A0->>A2: POST multipart
+    A2->>A3: ObjectCreated
+    A3->>A4: Ghi REV có điều kiện
+    A3->>A4: Gửi nhóm tối đa 10 tin
+    A0->>A1: GET tiến độ sau mỗi 3 s

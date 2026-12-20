@@ -28,7 +28,8 @@ async function request(method, path, { query, body } = {}) {
   });
   let data = null;
   try { data = await res.json(); } catch { /* body rỗng */ }
-  if (res.status === 401) onUnauthorized();
+  if ((res.status === 401 || (res.status === 403 && data?.error === 'ADMIN_REQUIRED'))
+      && token === await getIdToken()) onUnauthorized(res.status);
   if (!res.ok) throw new ApiError(res.status, data);
   return data;
 }
@@ -42,9 +43,9 @@ export const setNeedsReview = (id, needsReview) => request('PATCH', `/reviews/${
 
 // ---- Imports (luồng B) ----
 export const createImport = (fileName, fileSize) => request('POST', '/imports', { body: { fileName, fileSize } });
-export const listImports = () => request('GET', '/imports');
+export const listImports = (cursor) => request('GET', '/imports', { query: { cursor } });
 export const getImport = (id) => request('GET', `/imports/${id}`);
-export const retryFailed = (id) => request('POST', `/imports/${id}/retry-failed`);
+export const retryFailed = (id, cursor) => request('POST', `/imports/${id}/retry-failed`, { query: { cursor } });
 
 /**
  * Upload thẳng lên S3 bằng presigned POST (không qua API Gateway/Lambda).
@@ -57,8 +58,7 @@ export async function uploadToS3(presigned, file) {
   form.append('file', file);
   const res = await fetch(presigned.url, { method: 'POST', body: form });
   if (!res.ok) {
-    const text = await res.text().catch(() => '');
-    throw new Error(`S3 từ chối file (HTTP ${res.status}). ${text.slice(0, 200)}`);
+    throw new Error(`S3 từ chối file (HTTP ${res.status}). Vui lòng tạo lượt tải lên mới.`);
   }
 }
 

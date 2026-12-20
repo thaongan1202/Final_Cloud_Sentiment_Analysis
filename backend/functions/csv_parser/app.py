@@ -5,30 +5,49 @@ from __future__ import annotations
 import csv
 import io
 import json
+import math
 import time
 import urllib.parse
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 import boto3
 from botocore.exceptions import ClientError
 
 from common.config import get_settings
-from common.db import build_review_item, get_table, utc_now_iso
+from common.db import (
+    build_review_item,
+    get_ddb_client,
+    serialize_item,
+    get_table,
+    utc_now_iso,
+)
 from common.http_utils import log_event
-from common.text_utils import validate_review_input
+from common.text_utils import valid_product, valid_date, validate_review_input
 
 
 def _fail_import(table_name: str, import_id: str, reason: str) -> None:
-    get_table(table_name).update_item(
-        Key={"PK": f"IMP#{import_id}", "SK": "META"},
-        UpdateExpression="SET #st = :fail, completedAt = :now, errorSamples = :errs",
-        ExpressionAttributeNames={"#st": "status"},
-        ExpressionAttributeValues={
-            ":fail": "FAILED",
-            ":now": utc_now_iso(),
-            ":errs": [{"row": 0, "error": reason}],
-        },
-    )
+    try:
+        get_table(table_name).update_item(
+            Key={"PK": f"IMP#{import_id}", "SK": "META"},
+            UpdateExpression="SET #st = :fail, completedAt = :now, errorSamples = :errs",
+            ConditionExpression=(
+                "#st IN (:created, :parsing) OR "
+                "(#st = :processing AND attribute_not_exists(queuedAt))"
+            ),
+            ExpressionAttributeNames={"#st": "status"},
+            ExpressionAttributeValues={
+                ":created": "CREATED",
+                ":parsing": "PARSING",
+                ":processing": "PROCESSING",
+                ":fail": "FAILED",
+                ":now": utc_now_iso(),
+                ":errs": [{"row": 0, "error": reason}],
+            },
+        )
+    except ClientError as exc:
+        if exc.response["Error"]["Code"] != "ConditionalCheckFailedException":
+            raise
 
 
 def _claim_import(table: Any, import_id: str) -> str:
@@ -66,22 +85,22 @@ def _claim_import(table: Any, import_id: str) -> str:
     return "SKIP"
 
 
-def _put_items_if_pending(table: Any, items: list[dict[str, Any]]) -> None:
-    """Write review rows only if they are new or still PENDING (never reset DONE/FAILED rows)."""
-    for item in items:
-        try:
-            table.put_item(
-                Item=item,
-                ConditionExpression="attribute_not_exists(PK) OR #st = :pending",
-                ExpressionAttributeNames={"#st": "status"},
-                ExpressionAttributeValues={":pending": "PENDING"},
-            )
-        except ClientError as exc:
-            if exc.response["Error"]["Code"] != "ConditionalCheckFailedException":
-                raise
+def _put_pending_idempotent(client, table_name, item: dict[str, Any]) -> None:
+    """Insert PENDING review only if it does not already exist (idempotent for duplicate S3 events)."""
+    try:
+        client.put_item(
+            TableName=table_name,
+            Item=serialize_item(item),
+            ConditionExpression="attribute_not_exists(PK)",
+        )
+    except ClientError as exc:
+        if exc.response["Error"]["Code"] != "ConditionalCheckFailedException":
+            raise
 
 
-def _send_batch_with_retry(sqs_client: Any, queue_url: str, messages: list[dict[str, str]]) -> list[dict[str, Any]]:
+def _send_batch_with_retry(
+    sqs_client: Any, queue_url: str, messages: list[dict[str, str]]
+) -> list[dict[str, Any]]:
     """Send up to 10 messages via SendMessageBatch and retry Failed entries."""
     pending = [
         {"Id": str(idx), "MessageBody": json.dumps(msg)}
@@ -113,20 +132,26 @@ def parse_csv_bytes(
     except UnicodeDecodeError:
         return [], 0, 0, [], "INVALID_UTF8_ENCODING"
 
-    reader = csv.DictReader(io.StringIO(text))
+    reader = csv.DictReader(io.StringIO(text, newline=""), strict=True)
+    try:
+        return _parse_rows(reader, import_id, max_rows, max_chars, default_language)
+    except csv.Error:
+        return [], 0, 0, [], "INVALID_CSV"
+
+
+def _parse_rows(reader, import_id, max_rows, max_chars, default_language):
     if not reader.fieldnames:
         return [], 0, 0, [], "EMPTY_CSV"
 
-    stripped_fields = [f.strip() for f in reader.fieldnames if f and f.strip()]
-    # csv.DictReader silently keeps only the LAST value of a repeated header, so a file with
-    # two "text" columns would be analysed with the wrong column. Reject it explicitly.
-    seen_fields: set[str] = set()
-    for field in stripped_fields:
-        if field.lower() in seen_fields:
+    fields = [f.strip() if f else "" for f in reader.fieldnames]
+    if any(not f for f in fields):
+        return [], 0, 0, [], "INVALID_CSV_HEADERS"
+    seen = set()
+    for field in fields:
+        if field.lower() in seen:
             return [], 0, 0, [], "DUPLICATE_COLUMN_NAMES"
-        seen_fields.add(field.lower())
-
-    norm_fields = {f: f for f in stripped_fields}
+        seen.add(field.lower())
+    norm_fields = {f: f for f in fields}
     if "text" not in norm_fields:
         return [], 0, 0, [], "MISSING_REQUIRED_COLUMN_TEXT"
 
@@ -137,8 +162,7 @@ def parse_csv_bytes(
     total_rows = 0
 
     for row_idx, raw_row in enumerate(reader, start=1):
-        # Skip completely blank lines
-        if not any((v or "").strip() for v in raw_row.values()):
+        if None not in raw_row and not any((v or "").strip() for v in raw_row.values()):
             continue
 
         total_rows += 1
@@ -151,22 +175,32 @@ def parse_csv_bytes(
         norm_text, err = validate_review_input(
             raw_text, lang, max_chars, default_language
         )
+        if not valid_product(row.get("productId"), row.get("productName")):
+            err = "INVALID_PRODUCT"
+        if None in raw_row:
+            err = "EXTRA_COLUMNS"
+        review_date = row.get("created_at") or now_iso[:10]
+        if not valid_date(review_date):
+            err = "INVALID_DATE"
+        rating = None
+        if row.get("rating"):
+            try:
+                value = float(row["rating"])
+                if (
+                    not math.isfinite(value)
+                    or not value.is_integer()
+                    or not 1 <= value <= 5
+                ):
+                    raise ValueError
+                rating = int(value)
+            except ValueError:
+                err = "INVALID_RATING"
         if err or norm_text is None:
             invalid_rows += 1
             if len(error_samples) < 20:
                 error_samples.append({"row": row_idx, "error": err or "INVALID_ROW"})
             continue
 
-        rating: int | None = None
-        if row.get("rating"):
-            try:
-                parsed_rating = int(round(float(row["rating"])))
-                if 1 <= parsed_rating <= 5:
-                    rating = parsed_rating
-            except ValueError:
-                pass
-
-        review_date = (row.get("created_at") or now_iso)[:10]
         review_id = f"{import_id}_{row_idx:06d}"
         valid_items.append(
             build_review_item(
@@ -185,6 +219,8 @@ def parse_csv_bytes(
             )
         )
 
+    if not total_rows:
+        return [], 0, 0, [], "EMPTY_CSV"
     return valid_items, total_rows, invalid_rows, error_samples, None
 
 
@@ -203,8 +239,51 @@ def lambda_handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
             continue
         import_id = parts[1]
 
-        # S3 event notifications are delivered at-least-once. Claim the import first so a
-        # replayed event never rewrites reviews that the worker already moved to DONE.
+        imp = table.get_item(
+            Key={"PK": f"IMP#{import_id}", "SK": "META"}, ConsistentRead=True
+        ).get("Item")
+        if not imp or imp.get("status") not in {"CREATED", "PARSING", "PROCESSING"}:
+            continue
+        if bucket != settings.bucket_name or imp.get("s3Key", key) != key:
+            continue
+        if not key.lower().endswith(".csv"):
+            _fail_import(settings.table_name, import_id, "ONLY_CSV_ALLOWED")
+            continue
+
+        head = s3.head_object(Bucket=bucket, Key=key)
+        etag = head["ETag"].strip('"')
+        event_tag = record["s3"]["object"].get("eTag", etag).strip('"')
+        if event_tag != etag or imp.get("sourceETag", etag) != etag:
+            continue
+        if head["ContentLength"] > settings.max_file_bytes:
+            _fail_import(settings.table_name, import_id, "FILE_TOO_LARGE")
+            continue
+
+        raw_bytes = s3.get_object(Bucket=bucket, Key=key, IfMatch=head["ETag"])[
+            "Body"
+        ].read()
+        # Pin the content before inserting any row. Duplicate notifications may
+        # resume the same bytes after an interrupted write, never another file.
+        try:
+            table.update_item(
+                Key={"PK": f"IMP#{import_id}", "SK": "META"},
+                UpdateExpression="SET sourceETag = :tag",
+                ConditionExpression=(
+                    "#st IN (:created, :parsing, :proc) AND "
+                    "(attribute_not_exists(sourceETag) OR sourceETag = :tag)"
+                ),
+                ExpressionAttributeNames={"#st": "status"},
+                ExpressionAttributeValues={
+                    ":tag": etag,
+                    ":created": "CREATED",
+                    ":proc": "PROCESSING",
+                    ":parsing": "PARSING",
+                },
+            )
+        except ClientError as exc:
+            if exc.response["Error"]["Code"] == "ConditionalCheckFailedException":
+                continue
+            raise
         claim = _claim_import(table, import_id)
         if claim == "SKIP":
             log_event(
@@ -215,22 +294,14 @@ def lambda_handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
             )
             continue
 
-        if not key.lower().endswith(".csv"):
-            _fail_import(settings.table_name, import_id, "ONLY_CSV_ALLOWED")
-            continue
-
-        head = s3.head_object(Bucket=bucket, Key=key)
-        if head["ContentLength"] > settings.max_file_bytes:
-            _fail_import(settings.table_name, import_id, "FILE_TOO_LARGE")
-            continue
-
-        raw_bytes = s3.get_object(Bucket=bucket, Key=key)["Body"].read()
-        valid_items, total_rows, invalid_rows, error_samples, fatal_err = parse_csv_bytes(
-            raw_bytes=raw_bytes,
-            import_id=import_id,
-            max_rows=settings.max_rows,
-            max_chars=settings.max_chars,
-            default_language=settings.default_language,
+        valid_items, total_rows, invalid_rows, error_samples, fatal_err = (
+            parse_csv_bytes(
+                raw_bytes=raw_bytes,
+                import_id=import_id,
+                max_rows=settings.max_rows,
+                max_chars=settings.max_chars,
+                default_language=settings.default_language,
+            )
         )
         if fatal_err:
             _fail_import(settings.table_name, import_id, fatal_err)
@@ -242,15 +313,14 @@ def lambda_handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
             )
             continue
 
-        if claim == "FIRST":
-            # First delivery: no review of this import exists yet, batch write is safe and fast.
-            with table.batch_writer() as batch:
-                for item in valid_items:
-                    batch.put_item(Item=item)
-        else:
-            # A previous attempt stopped half-way (claim == "RESUME"): only (re)write rows that do
-            # not exist yet or are still PENDING, never touch PROCESSING / DONE / FAILED rows.
-            _put_items_if_pending(table, valid_items)
+        client = get_ddb_client()
+        with ThreadPoolExecutor(max_workers=10) as pool:
+            list(
+                pool.map(
+                    lambda it: _put_pending_idempotent(client, settings.table_name, it),
+                    valid_items,
+                )
+            )
 
         imp_status = "PROCESSING" if valid_items else "COMPLETED_WITH_ERRORS"
         try:
@@ -259,6 +329,7 @@ def lambda_handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
                 UpdateExpression=(
                     "SET #st = :st, totalRows = :tot, validRows = :val, "
                     "invalidRows = :inv, errorSamples = :errs"
+                    + ("" if valid_items else ", completedAt = :now")
                 ),
                 ConditionExpression=(
                     "#st = :parsing OR (#st = :processing AND attribute_not_exists(queuedAt))"
@@ -272,12 +343,12 @@ def lambda_handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
                     ":errs": error_samples,
                     ":parsing": "PARSING",
                     ":processing": "PROCESSING",
+                    **({} if valid_items else {":now": utc_now_iso()}),
                 },
             )
         except ClientError as exc:
             if exc.response["Error"]["Code"] != "ConditionalCheckFailedException":
                 raise
-            # Another concurrent delivery of the same event already published the counts.
             log_event(
                 stage="csv_parser_duplicate_event",
                 request_id=request_id,
@@ -292,7 +363,9 @@ def lambda_handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
             for it in valid_items
         ]
         for i in range(0, len(messages), 10):
-            failed = _send_batch_with_retry(sqs, settings.queue_url, messages[i : i + 10])
+            failed = _send_batch_with_retry(
+                sqs, settings.queue_url, messages[i : i + 10]
+            )
             failed_sqs_entries.extend(failed)
 
         if failed_sqs_entries:
@@ -305,7 +378,7 @@ def lambda_handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
             )
             raise RuntimeError("SQS_BATCH_SEND_PARTIAL_FAILURE")
 
-        # Mark that every row was queued: from now on a replayed S3 event is ignored.
+        # A retry may resume until every row has been queued successfully.
         table.update_item(
             Key={"PK": f"IMP#{import_id}", "SK": "META"},
             UpdateExpression="SET queuedAt = :now",

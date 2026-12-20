@@ -1,0 +1,13 @@
+sequenceDiagram
+    participant A0 as SQS và mapping
+    participant A1 as Worker
+    participant A2 as Layer NLP
+    participant A3 as DynamoDB
+    A0->>A1: Batch tối đa 10
+    A1->>A3: Nhận lease và claimId
+    A3->>A1: Trả dữ liệu đã nhận
+    A1->>A2: Phân tích từng câu
+    A2->>A1: Nhãn và cụm từ
+    A1->>A3: Giao dịch có điều kiện
+    A1->>A3: Kiểm tra và chốt lô
+    A1->>A0: ID tin cần thử lại

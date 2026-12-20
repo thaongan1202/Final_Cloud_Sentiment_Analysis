@@ -1,0 +1,14 @@
+digraph G {
+ graph [pad=0.15, bgcolor="white", nodesep=0.27,ranksep=0.4]
+ node [shape=box,style="rounded,filled",color="#9bb9d0",fillcolor="#eef5fa",fontname="Arial",fontcolor="#102d45",fontsize=16,margin="0.17,0.12"]
+ edge [arrowsize=0.75,color="#347475",fontname="Arial",fontsize=13,fontcolor="#29576c"]
+
+ i[label="IMP#id  /  META\nvalidRows, processed, failed"]
+ r[label="REV#id  /  META\nreviewDate, status, sentiment",fillcolor="#dcf1e8"]
+ i->r[label="0..1 lô / 0..n dòng • importId"]
+ a[label="GSI1 • SENT#nhãn\nngày#id"];b[label="GSI2 • MONTH#tháng\nhoặc IMPORTS"];c[label="GSI3 • IMP#id\ntrạng thái#dòng"]
+ r->{a b c}[style=dashed];i->b[style=dashed]
+ t[label="Giao dịch DONE"];r->t
+ k[label="KP#nhãn / cụm"];g[label="STATS#GLOBAL / TOTALS#i"];d[label="STATS#DAY / ngày"];t->{k g d}
+
+}

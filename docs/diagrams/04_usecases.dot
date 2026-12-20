@@ -1,0 +1,10 @@
+digraph G {
+ graph [pad=0.15, bgcolor="white", nodesep=0.27,ranksep=0.4]
+ node [shape=box,style="rounded,filled",color="#9bb9d0",fillcolor="#eef5fa",fontname="Arial",fontcolor="#102d45",fontsize=16,margin="0.17,0.12"]
+ edge [arrowsize=0.75,color="#347475",fontname="Arial",fontsize=13,fontcolor="#29576c"]
+ rankdir=LR
+ u[label="Quản trị viên",fillcolor="#dcf1e8"]; node[shape=ellipse]
+ u->{"Đăng nhập và đăng xuất" "Phân tích một câu" "Nhập CSV" "Lọc và gắn cờ" "Xem dashboard"}
+ "Nhập CSV"->"Xem tiến độ";"Xem tiến độ"->"Thử lại"[label="khi lỗi"]; "Lọc và gắn cờ"->"Thử lại"
+
+}
