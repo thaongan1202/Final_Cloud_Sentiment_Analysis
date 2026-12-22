@@ -1,0 +1,93 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="420" viewBox="0 0 1120 420">
+  <rect width="1120" height="420" fill="#FFFFFF"/>
+  <defs>
+  <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+    <path d="M 0 1 L 10 5 L 0 9 z" fill="#232F3E"/>
+  </marker>
+  <marker id="arr-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+    <path d="M 0 1 L 10 5 L 0 9 z" fill="#B91C1C"/>
+  </marker>
+  <style>
+    .t { font-family: Helvetica, Arial, sans-serif; fill: #1F2937; }
+    .tb { font-family: Helvetica, Arial, sans-serif; fill: #111827; font-weight: bold; }
+    .ts { font-family: Helvetica, Arial, sans-serif; fill: #374151; font-size: 11px; }
+    .lbl { font-family: Helvetica, Arial, sans-serif; fill: #1F2937; font-size: 11px; }
+    .box { fill: #FFFFFF; stroke: #232F3E; stroke-width: 1.4; rx: 6; }
+    .box-hl { fill: #F0F6FF; stroke: #1D4ED8; stroke-width: 1.5; rx: 6; }
+    .box-ok { fill: #ECFDF5; stroke: #047857; stroke-width: 1.5; rx: 6; }
+    .box-warn { fill: #FFFBEB; stroke: #B45309; stroke-width: 1.5; rx: 6; }
+    .box-err { fill: #FEF2F2; stroke: #B91C1C; stroke-width: 1.5; rx: 6; }
+    .line { fill: none; stroke: #232F3E; stroke-width: 1.3; marker-end: url(#arr); }
+    .line-dash { fill: none; stroke: #4B5563; stroke-width: 1.2; stroke-dasharray: 5,4; marker-end: url(#arr); }
+    .line-err { fill: none; stroke: #B91C1C; stroke-width: 1.3; marker-end: url(#arr-red); }
+  </style>
+</defs>
+  <text x="560" y="28" text-anchor="middle" class="tb" font-size="15">Sơ đồ trạng thái vòng đời của một lô nhập CSV (Import Batch State Machine)</text>
+
+  <circle cx="45" cy="145" r="10" fill="#232F3E"/>
+  <path d="M 55 145 L 95 145" class="line"/>
+
+  <!-- CREATED -->
+  <rect x="98" y="115" width="135" height="60" class="box-hl"/>
+  <text x="165" y="140" text-anchor="middle" class="tb" font-size="12">CREATED</text>
+  <text x="165" y="158" text-anchor="middle" class="ts">POST /imports</text>
+
+  <path d="M 233 145 L 345 145" class="line"/>
+  <text x="290" y="135" text-anchor="middle" class="lbl">S3 ObjectCreated</text>
+  <text x="290" y="160" text-anchor="middle" class="ts">_claim_import()</text>
+
+  <!-- PARSING -->
+  <rect x="348" y="115" width="145" height="60" class="box-hl"/>
+  <text x="420" y="140" text-anchor="middle" class="tb" font-size="12">PARSING</text>
+  <text x="420" y="158" text-anchor="middle" class="ts">Đọc &amp; kiểm tra CSV</text>
+
+  <!-- PARSING -> FAILED -->
+  <path d="M 420 175 L 420 285" class="line-err"/>
+  <text x="325" y="228" text-anchor="middle" class="lbl" fill="#B91C1C">Lỗi cấu trúc tệp:</text>
+  <text x="325" y="244" text-anchor="middle" class="ts">thiếu cột text, cột trùng,</text>
+  <text x="325" y="258" text-anchor="middle" class="ts">sai UTF-8, vượt 10.000 dòng</text>
+
+  <rect x="348" y="288" width="145" height="58" class="box-err"/>
+  <text x="420" y="313" text-anchor="middle" class="tb" font-size="12">FAILED</text>
+  <text x="420" y="331" text-anchor="middle" class="ts">Ghi errorSamples</text>
+
+  <!-- PARSING -> PROCESSING -->
+  <path d="M 493 145 L 605 145" class="line"/>
+  <text x="549" y="135" text-anchor="middle" class="lbl">validRows &gt; 0</text>
+  <text x="549" y="160" text-anchor="middle" class="ts">Ghi PENDING + SQS</text>
+
+  <!-- PROCESSING -->
+  <rect x="608" y="115" width="160" height="60" class="box-warn"/>
+  <text x="688" y="140" text-anchor="middle" class="tb" font-size="12">PROCESSING</text>
+  <text x="688" y="158" text-anchor="middle" class="ts">Worker xử lý &amp; ghi queuedAt</text>
+
+  <!-- Duplicate S3 self-loop note -->
+  <path d="M 665 115 C 665 68, 715 68, 715 113" class="line-dash"/>
+  <text x="690" y="64" text-anchor="middle" class="ts">Sự kiện S3 lặp (đã có queuedAt) → SKIP</text>
+
+  <!-- PROCESSING -> COMPLETED -->
+  <path d="M 768 130 L 895 100" class="line"/>
+  <text x="832" y="96" text-anchor="middle" class="ts">processed = validRows</text>
+  <text x="832" y="110" text-anchor="middle" class="ts">failed = 0, invalid = 0</text>
+
+  <rect x="898" y="70" width="185" height="58" class="box-ok"/>
+  <text x="990" y="95" text-anchor="middle" class="tb" font-size="12">COMPLETED</text>
+  <text x="990" y="113" text-anchor="middle" class="ts">Hoàn tất không lỗi</text>
+
+  <!-- PROCESSING -> COMPLETED_WITH_ERRORS -->
+  <path d="M 768 160 L 895 225" class="line"/>
+  <text x="825" y="218" text-anchor="middle" class="ts">failed &gt; 0 hoặc</text>
+  <text x="825" y="232" text-anchor="middle" class="ts">invalidRows &gt; 0</text>
+
+  <rect x="898" y="205" width="185" height="62" class="box-warn"/>
+  <text x="990" y="230" text-anchor="middle" class="tb" font-size="11">COMPLETED_WITH_ERRORS</text>
+  <text x="990" y="248" text-anchor="middle" class="ts">Hoàn tất có dòng lỗi</text>
+
+  <!-- PARSING (0 validRows) -> COMPLETED_WITH_ERRORS -->
+  <path d="M 493 170 L 560 236 L 895 236" class="line-dash"/>
+  <text x="695" y="253" text-anchor="middle" class="ts">Toàn bộ dòng đều sai (validRows = 0)</text>
+
+  <!-- Retry-failed back to PROCESSING -->
+  <path d="M 990 267 L 990 355 L 688 355 L 688 178" class="line"/>
+  <text x="840" y="346" text-anchor="middle" class="lbl">POST /imports/{id}/retry-failed (đưa dòng lỗi về PENDING &amp; SQS)</text>
+</svg>

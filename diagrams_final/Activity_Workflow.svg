@@ -1,0 +1,101 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1040" height="540" viewBox="0 0 1040 540">
+  <rect width="1040" height="540" fill="#FFFFFF"/>
+  <defs>
+  <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+    <path d="M 0 1 L 10 5 L 0 9 z" fill="#232F3E"/>
+  </marker>
+  <marker id="arr-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+    <path d="M 0 1 L 10 5 L 0 9 z" fill="#B91C1C"/>
+  </marker>
+  <style>
+    .t { font-family: Helvetica, Arial, sans-serif; fill: #1F2937; }
+    .tb { font-family: Helvetica, Arial, sans-serif; fill: #111827; font-weight: bold; }
+    .ts { font-family: Helvetica, Arial, sans-serif; fill: #374151; font-size: 11px; }
+    .lbl { font-family: Helvetica, Arial, sans-serif; fill: #1F2937; font-size: 11px; }
+    .box { fill: #FFFFFF; stroke: #232F3E; stroke-width: 1.4; rx: 6; }
+    .box-hl { fill: #F0F6FF; stroke: #1D4ED8; stroke-width: 1.5; rx: 6; }
+    .box-ok { fill: #ECFDF5; stroke: #047857; stroke-width: 1.5; rx: 6; }
+    .box-warn { fill: #FFFBEB; stroke: #B45309; stroke-width: 1.5; rx: 6; }
+    .box-err { fill: #FEF2F2; stroke: #B91C1C; stroke-width: 1.5; rx: 6; }
+    .line { fill: none; stroke: #232F3E; stroke-width: 1.3; marker-end: url(#arr); }
+    .line-dash { fill: none; stroke: #4B5563; stroke-width: 1.2; stroke-dasharray: 5,4; marker-end: url(#arr); }
+    .line-err { fill: none; stroke: #B91C1C; stroke-width: 1.3; marker-end: url(#arr-red); }
+  </style>
+</defs>
+  <text x="520" y="28" text-anchor="middle" class="tb" font-size="15">Sơ đồ hoạt động tổng quát của quản trị viên (Activity Diagram)</text>
+
+  <!-- Start -->
+  <circle cx="70" cy="115" r="12" fill="#232F3E"/>
+  <path d="M 82 115 L 122 115" class="line"/>
+
+  <!-- Login -->
+  <rect x="125" y="90" width="155" height="50" class="box-hl"/>
+  <text x="202" y="112" text-anchor="middle" class="tb" font-size="12">Đăng nhập Cognito</text>
+  <text x="202" y="128" text-anchor="middle" class="ts">(Email + mật khẩu / SRP)</text>
+  <path d="M 280 115 L 330 115" class="line"/>
+
+  <!-- Decision admin -->
+  <polygon points="370,82 415,115 370,148 325,115" fill="#FFFBEB" stroke="#B45309" stroke-width="1.4"/>
+  <text x="370" y="112" text-anchor="middle" class="tb" font-size="10">Thuộc nhóm</text>
+  <text x="370" y="125" text-anchor="middle" class="tb" font-size="10">admin?</text>
+
+  <!-- No -> 403 -->
+  <path d="M 370 148 L 370 198" class="line-err"/>
+  <text x="380" y="176" class="lbl" fill="#B91C1C">Không (403)</text>
+  <rect x="295" y="200" width="150" height="44" class="box-err"/>
+  <text x="370" y="219" text-anchor="middle" class="tb" font-size="11">Từ chối truy cập</text>
+  <text x="370" y="234" text-anchor="middle" class="ts">Kết thúc phiên đăng nhập</text>
+
+  <!-- Yes -> Fork bar -->
+  <path d="M 415 115 L 485 115" class="line"/>
+  <text x="450" y="106" text-anchor="middle" class="lbl">Có (JWT)</text>
+  <rect x="488" y="60" width="6" height="430" fill="#232F3E"/>
+
+  <!-- Branch 1: Flow A -->
+  <path d="M 494 100 L 545 100" class="line"/>
+  <rect x="548" y="75" width="185" height="50" class="box"/>
+  <text x="640" y="96" text-anchor="middle" class="tb" font-size="11">Phân tích 1 bình luận</text>
+  <text x="640" y="113" text-anchor="middle" class="ts">POST /reviews (Luồng A)</text>
+  <path d="M 733 100 L 785 100" class="line"/>
+  <rect x="788" y="75" width="185" height="50" class="box-ok"/>
+  <text x="880" y="96" text-anchor="middle" class="tb" font-size="11">Nhận kết quả tức thì</text>
+  <text x="880" y="113" text-anchor="middle" class="ts">Nhãn, điểm, từ khóa, cờ</text>
+
+  <!-- Branch 2: Flow B -->
+  <path d="M 494 215 L 545 215" class="line"/>
+  <rect x="548" y="190" width="185" height="50" class="box"/>
+  <text x="640" y="211" text-anchor="middle" class="tb" font-size="11">Nhập tệp CSV (Luồng B)</text>
+  <text x="640" y="228" text-anchor="middle" class="ts">Presigned POST → S3</text>
+  <path d="M 733 215 L 785 215" class="line"/>
+  <rect x="788" y="190" width="185" height="50" class="box-hl"/>
+  <text x="880" y="211" text-anchor="middle" class="tb" font-size="11">Theo dõi tiến độ lô</text>
+  <text x="880" y="228" text-anchor="middle" class="ts">GET /imports/{id} (mỗi 3s)</text>
+  <path d="M 880 240 L 880 278" class="line-dash"/>
+  <text x="935" y="264" text-anchor="middle" class="ts">Nếu có dòng lỗi</text>
+  <rect x="788" y="280" width="185" height="44" class="box-warn"/>
+  <text x="880" y="299" text-anchor="middle" class="tb" font-size="11">Thử lại các dòng lỗi</text>
+  <text x="880" y="314" text-anchor="middle" class="ts">POST /imports/{id}/retry-failed</text>
+
+  <!-- Branch 3: Dashboard -->
+  <path d="M 494 375 L 545 375" class="line"/>
+  <rect x="548" y="350" width="185" height="50" class="box"/>
+  <text x="640" y="371" text-anchor="middle" class="tb" font-size="11">Xem Dashboard thống kê</text>
+  <text x="640" y="388" text-anchor="middle" class="ts">4 nhãn, theo ngày, top từ khóa</text>
+
+  <!-- Branch 4: Filter & Flag -->
+  <path d="M 494 460 L 545 460" class="line"/>
+  <rect x="548" y="435" width="185" height="50" class="box"/>
+  <text x="640" y="456" text-anchor="middle" class="tb" font-size="11">Lọc &amp; tìm bình luận</text>
+  <text x="640" y="473" text-anchor="middle" class="ts">Theo nhãn, tháng, cờ, chuỗi</text>
+  <path d="M 733 460 L 785 460" class="line"/>
+  <rect x="788" y="435" width="185" height="50" class="box-ok"/>
+  <text x="880" y="456" text-anchor="middle" class="tb" font-size="11">Gắn / bỏ cờ thủ công</text>
+  <text x="880" y="473" text-anchor="middle" class="ts">PATCH /reviews/{id}</text>
+
+  <!-- End node -->
+  <circle cx="1010" cy="460" r="11" fill="#FFFFFF" stroke="#232F3E" stroke-width="2"/>
+  <circle cx="1010" cy="460" r="6" fill="#232F3E"/>
+  <path d="M 973 460 L 997 460" class="line"/>
+  <path d="M 733 375 L 1010 375 L 1010 447" class="line"/>
+  <path d="M 973 100 L 1010 100 L 1010 447" class="line"/>
+</svg>
