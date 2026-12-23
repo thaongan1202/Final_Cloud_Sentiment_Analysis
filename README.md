@@ -29,10 +29,10 @@ Hệ thống **Phân tích cảm xúc và phản hồi khách hàng (Sentiment A
 > **Lưu ý:** Hệ thống tắt tự đăng ký công khai (`AllowAdminCreateUserOnly: true`). Chỉ tài khoản thuộc nhóm **`admin`** trong Amazon Cognito User Pool mới có quyền truy cập API và giao diện quản trị (tài khoản không thuộc nhóm `admin` sẽ nhận `403 ADMIN_REQUIRED`).
 
 - **URL truy cập:** https://final-cloud-sentiment-analysis.amplify.app/
-- **Email quản trị:** `<điền-email-tài-khoản-demo>`
-- **Mật khẩu:** `<điền-mật-khẩu-demo>`
+- **Email quản trị:** `admin@test.local`
+- **Mật khẩu:** `AdminPassword123!`
 
-*(Nhóm tự điền thông tin tài khoản demo đã tạo trong Cognito User Pool `feedback-sentiment-users-dev` trước khi nộp. Nếu repository GitHub ở chế độ công khai, cân nhắc đổi mật khẩu hoặc vô hiệu hóa tài khoản sau khi kết thúc chấm điểm.)*
+*(Tài khoản demo thuộc nhóm `admin` trong Cognito User Pool `feedback-sentiment-users-dev`. Sau khi kết thúc chấm điểm, nhóm nên đổi mật khẩu hoặc vô hiệu hóa tài khoản demo này nếu repository ở chế độ công khai.)*
 
 ---
 
